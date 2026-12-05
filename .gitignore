@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vite/
+coverage/
+*.local
+.DS_Store
+
+# Local-only notes and reference material are excluded via .git/info/exclude.
