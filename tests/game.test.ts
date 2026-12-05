@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { BARREL_BLAST_RADIUS, BARREL_PLAYER_DAMAGE, FIXED_STEP, Game, MEDKIT_HEAL, PICKUP_RADIUS, PUNCH_COOLDOWN, PUNCH_IMPACT, PUNCH_RANGE, type Enemy } from '../src/game';
+import {
+  BARREL_BLAST_RADIUS, BARREL_PLAYER_DAMAGE, FIXED_STEP, Game, MEDKIT_HEAL, PICKUP_RADIUS,
+  PUNCH_COOLDOWN, PUNCH_IMPACT, PUNCH_RANGE, WEAPON_ORDER, type Enemy,
+} from '../src/game';
 import { LEVELS } from '../src/level';
 
 const openMap = ['.......', '.......', '.......'];
@@ -496,5 +499,120 @@ describe('关卡选择数据', () => {
         expect(level.map[Math.floor(medkit.y)][Math.floor(medkit.x)]).toBe('.');
       }
     }
+  });
+
+  it('每关都摆放全部十种武器，且位置不与墙、油桶或急救包重叠', () => {
+    for (const level of LEVELS) {
+      expect(level.weapons.map(item => item.weapon)).toEqual(WEAPON_ORDER);
+      for (const item of level.weapons) {
+        expect(level.map[Math.floor(item.position.y)][Math.floor(item.position.x)]).toBe('.');
+        expect(level.medkits.some(medkit => medkit.x === item.position.x && medkit.y === item.position.y)).toBe(false);
+      }
+    }
+  });
+});
+
+describe('全武器拾取与切换', () => {
+  const map = ['............', '............', '............'];
+  const weapons = WEAPON_ORDER.map((weapon, index) => ({ weapon, position: { x: 1.5 + index, y: 1.5 } }));
+
+  it('场景一次放下全部武器，走过拾取后可用数字键和 Q/E 切换', () => {
+    const game = new Game({ map, weapons, startWeapons: ['pistol'] });
+    const p = game.state.players[0];
+    expect(game.state.pickups.map(item => item.weapon)).toEqual(WEAPON_ORDER);
+    p.position = { x: 0.5, y: 0.5 };
+    game.update(FIXED_STEP);
+    expect(p.weapons).toEqual(['pistol']);
+    p.position = { ...weapons[1].position };
+    game.update(FIXED_STEP);
+    expect(p.weapon).toBe('uzi');
+    expect(p.weapons).toEqual(['pistol', 'uzi']);
+    game.update(FIXED_STEP, [{ weaponSlot: 1 }]);
+    expect(p.weapon).toBe('pistol');
+    game.update(FIXED_STEP, [{ nextWeapon: true }]);
+    expect(p.weapon).toBe('uzi');
+    game.update(FIXED_STEP, [{ previousWeapon: true }]);
+    expect(p.weapon).toBe('pistol');
+  });
+
+  it('霰弹枪一次打出多颗弹丸，磁轨炮贯穿同一直线上的敌人', () => {
+    const shotgun = new Game({ map });
+    const shooter = shotgun.state.players[0];
+    shooter.position = { x: 1.5, y: 1.5 };
+    shooter.weapons = ['shotgun'];
+    shooter.weapon = 'shotgun';
+    shotgun.update(FIXED_STEP, [{ fire: true, aimX: 1, aimY: 0 }]);
+    expect(shotgun.state.bullets).toHaveLength(7);
+    expect(shotgun.state.bullets.every(bullet => bullet.weapon === 'shotgun')).toBe(true);
+
+    const rail = new Game({ map });
+    const railShooter = rail.state.players[0];
+    railShooter.position = { x: 1.5, y: 1.5 };
+    railShooter.weapons = ['rail_gun'];
+    railShooter.weapon = 'rail_gun';
+    rail.state.enemies = [enemy(1, 3.5, 1.5), enemy(2, 6.5, 1.5), enemy(3, 3.5, 2.5)];
+    rail.update(FIXED_STEP, [{ fire: true, aimX: 1, aimY: 0 }]);
+    expect(rail.state.enemies.map(item => item.id)).toEqual([3]);
+    expect(rail.drainEvents()).toContainEqual(expect.objectContaining({ type: 'rail', playerId: 1 }));
+  });
+
+  it('手雷延时爆炸，火箭命中即爆，放置类武器可布置并触发', () => {
+    const grenade = new Game({ map });
+    const thrower = grenade.state.players[0];
+    thrower.position = { x: 2.5, y: 1.5 };
+    thrower.weapons = ['grenade'];
+    thrower.weapon = 'grenade';
+    grenade.state.enemies = [enemy(1, 4.5, 1.5)];
+    grenade.update(FIXED_STEP, [{ fire: true, aimX: 1, aimY: 0 }]);
+    expect(grenade.state.bullets[0].fuse).toBeGreaterThan(0);
+    grenade.update(0.8);
+    expect(grenade.state.kills).toBe(1);
+    expect(grenade.drainEvents()).toContainEqual(expect.objectContaining({ type: 'explosion' }));
+
+    const rocket = new Game({ map });
+    const gunner = rocket.state.players[0];
+    gunner.position = { x: 1.5, y: 1.5 };
+    gunner.weapons = ['rocket_launcher'];
+    gunner.weapon = 'rocket_launcher';
+    rocket.state.enemies = [enemy(1, 4.5, 1.5)];
+    rocket.update(FIXED_STEP, [{ fire: true, aimX: 1, aimY: 0 }]);
+    rocket.update(0.4);
+    expect(rocket.state.kills).toBe(1);
+
+    const placed = new Game({ map });
+    const placer = placed.state.players[0];
+    placer.position = { x: 2.5, y: 1.5 };
+    placer.weapons = ['charge_pack'];
+    placer.weapon = 'charge_pack';
+    placed.update(FIXED_STEP, [{ fire: true }]);
+    expect(placed.state.explosives).toHaveLength(1);
+    placed.update(0.45, [{ fire: true }]);
+    expect(placed.state.explosives).toHaveLength(0);
+    expect(placed.drainEvents()).toContainEqual(expect.objectContaining({ type: 'explosion' }));
+
+    const mine = new Game({ map });
+    const miner = mine.state.players[0];
+    miner.position = { x: 2.5, y: 1.5 };
+    miner.weapons = ['claymore'];
+    miner.weapon = 'claymore';
+    mine.state.enemies = [enemy(1, 3.5, 1.5)];
+    mine.update(FIXED_STEP, [{ fire: true, aimX: 1, aimY: 0 }]);
+    expect(mine.state.explosives).toHaveLength(1);
+    mine.update(0.7);
+    expect(mine.state.explosives).toHaveLength(0);
+    expect(mine.state.kills).toBe(1);
+  });
+});
+
+describe('全部僵尸种类', () => {
+  it('第一波依次出现普通、快速、强壮僵尸和红色恶魔', () => {
+    const game = new Game({ map: ['............', '............', '............'] });
+    const s = game.state;
+    s.phase = 'combat';
+    s.remainingToSpawn = 10;
+    game.update(4.2);
+    expect(new Set(s.enemies.map(item => item.kind))).toEqual(new Set(['zombie', 'fast_zombie', 'strong_zombie', 'red_demon']));
+    expect(s.enemies.find(item => item.kind === 'strong_zombie')?.health).toBe(3);
+    expect(s.enemies.find(item => item.kind === 'red_demon')?.health).toBe(6);
   });
 });

@@ -49,6 +49,85 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .hud-lives--p1 { left: 2%; }
 .hud-lives--p2 { right: 2%; text-align: right; }
 .hud-message { position: absolute; bottom: 20%; left: 50%; transform: translateX(-50%); width: 90%; text-align: center; font-size: clamp(13px, 1.8vw, 22px); }
+.hud-weapon-bar { position: absolute; bottom: 5.5%; left: 50%; transform: translateX(-50%); display: flex; gap: 3px; align-items: stretch; }
+.weapon-slot {
+  display: flex; align-items: center; gap: 3px; padding: 3px 5px;
+  border: 1px solid rgb(255 255 255 / .28); background: rgb(13 12 12 / .34);
+  color: rgb(255 255 255 / .42); font-size: clamp(8px, .78vw, 11px); line-height: 1;
+  white-space: nowrap;
+}
+.weapon-slot b { font-size: .85em; opacity: .7; }
+.weapon-slot.is-owned { color: #fff; border-color: rgb(255 255 255 / .62); background: rgb(13 12 12 / .6); }
+.weapon-slot.is-active { color: var(--ink); background: var(--sand); border-color: #fff; box-shadow: 0 0 0 1px var(--ink); }
+.hud-pickup { position: absolute; transform: translate(-50%, -100%); padding: 1px 4px; background: rgb(13 12 12 / .55); font-size: clamp(9px, .9vw, 12px); white-space: nowrap; }
+.hud-weapon-bar { pointer-events: auto; }
+.weapon-slot { cursor: pointer; font-family: inherit; }
+.weapon-slot:hover { border-color: #fff; }
+
+/* First-run tutorial card. */
+.eyebrow { display: block; margin-bottom: .35em; color: var(--accent); font-size: clamp(10px, 1.2vw, 14px); letter-spacing: .16em; text-transform: uppercase; }
+.tutorial-panel { width: min(100%, 660px); }
+.tutorial-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 16px 0; text-align: left; }
+.tutorial-card { display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; background: #1d1a1a; border: 2px solid #4a4444; }
+.tutorial-card strong { font-size: clamp(12px, 1.4vw, 16px); }
+.tutorial-card small { color: #bfb5b2; font-weight: 600; line-height: 1.35; }
+.tutorial-keys { display: flex; gap: 4px; align-items: center; min-height: 28px; }
+.tutorial-keys kbd {
+  display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px;
+  background: #f3ead8; color: #171413; border: 2px solid #0d0c0c; border-bottom-width: 4px;
+  font: 800 12px/1 Arial, sans-serif;
+}
+.tutorial-keys kbd.wide { min-width: 64px; }
+.tutorial-touch { display: inline-grid; place-items: center; min-width: 48px; height: 34px; padding: 0 8px; border: 2px solid #f3ead8; border-radius: 18px; font-size: 14px; }
+.tutorial-note { color: #cfc4c0; font-size: .85em; }
+
+/* Touch controls: left stick, right fire/switch buttons, pause and a tappable weapon bar. */
+.mobile-controls { position: absolute; inset: 0; z-index: 1; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.mobile-stick {
+  position: absolute; left: max(16px, 3%); bottom: max(16px, 3%);
+  width: clamp(96px, 16vw, 144px); aspect-ratio: 1; border-radius: 50%;
+  border: 2px solid rgb(255 255 255 / .55); background: rgb(13 12 12 / .26);
+  pointer-events: auto; touch-action: none; display: grid; place-items: center;
+}
+.mobile-stick-ring { position: absolute; inset: 12%; border: 1px dashed rgb(255 255 255 / .28); border-radius: 50%; }
+.mobile-stick-knob {
+  width: 42%; aspect-ratio: 1; border-radius: 50%; background: rgb(255 255 255 / .78);
+  border: 2px solid rgb(13 12 12 / .55); box-shadow: 0 3px 0 rgb(13 12 12 / .35);
+  transition: transform .04s linear;
+}
+.mobile-stick.is-active { background: rgb(13 12 12 / .42); }
+.mobile-actions { position: absolute; right: max(16px, 3%); bottom: max(16px, 3%); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.mobile-switch-row { display: flex; gap: 10px; }
+.mobile-switch, .mobile-fire, .mobile-pause {
+  pointer-events: auto; touch-action: none; border: 2px solid #fff; color: #fff;
+  background: rgb(13 12 12 / .55); font-weight: 900; text-shadow: 0 2px 0 #0d0c0c;
+}
+.mobile-switch { width: clamp(40px, 7vw, 56px); aspect-ratio: 1; border-radius: 50%; font-size: clamp(16px, 2.4vw, 22px); }
+.mobile-fire { width: clamp(78px, 12vw, 110px); aspect-ratio: 1; border-radius: 50%; font-size: clamp(16px, 2.4vw, 24px); background: rgb(246 118 111 / .78); }
+.mobile-fire.is-active { background: #fff; color: var(--ink); text-shadow: none; transform: scale(.96); }
+.mobile-pause { position: absolute; top: 2.5%; right: 2.5%; width: clamp(34px, 5vw, 46px); aspect-ratio: 1; border-radius: 50%; font-size: 14px; }
+.mobile-rotate { display: none; }
+
+.touch-ui .hud-weapon-bar { bottom: 3%; max-width: 52vw; overflow-x: auto; padding-bottom: 2px; }
+.touch-ui .hud-weapon-bar .weapon-slot { font-size: clamp(9px, 1.6vw, 13px); padding: 5px 6px; }
+.touch-ui .hud-lives { bottom: auto; top: 11%; font-size: clamp(11px, 1.8vw, 16px); background: rgb(13 12 12 / .35); padding: 2px 6px; }
+.touch-ui .hud-lives--p2 { top: 17%; }
+.touch-ui .hud-wave { top: 11%; }
+.touch-ui, .touch-ui body { overscroll-behavior: none; }
+.touch-ui .game-stage { width: 100vw; height: 100vh; height: 100dvh; aspect-ratio: auto; }
+
+@media (max-width: 600px) {
+  .tutorial-grid { grid-template-columns: 1fr; }
+}
+@media (pointer: coarse) and (orientation: portrait) {
+  .mobile-rotate {
+    display: block; position: absolute; top: 18%; left: 50%; transform: translateX(-50%);
+    padding: 4px 12px; background: rgb(13 12 12 / .6); border: 1px solid rgb(255 255 255 / .4);
+    font-size: 12px; white-space: nowrap; pointer-events: none;
+  }
+  .touch-ui .hud-weapon-bar { bottom: 22%; max-width: 92vw; }
+  .touch-ui .hud-message { bottom: 31%; }
+}
 #score-popups { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .hud-score-popup {
   position: absolute; transform: translate(-50%, -50%); color: #fff; white-space: nowrap; pointer-events: none;  font-family: Arial, "Helvetica Neue", "Noto Sans SC", sans-serif; font-weight: 900;

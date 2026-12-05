@@ -15,8 +15,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const PARTS = {
   head: ['head', 'hair', 'left_eye', 'right_eye', 'left_pupil', 'right_pupil', 'mouth', 'left_horn', 'right_horn', 'left_fang', 'right_fang', 'visor_left', 'visor_right', 'collar'],
   torso: ['torso', 'belt', 'vest', 'shirt_patch', 'chest', 'vest_back', 'strap_left', 'strap_right', 'chest_v_left', 'chest_v_right', 'chest_v_back_left', 'chest_v_back_right'],
-  leftArm: ['left_upper_arm', 'left_shoulder_joint'],
-  rightArm: ['right_upper_arm', 'right_shoulder_joint'],
+  leftArm: ['left_upper_arm', 'left_shoulder_joint', 'left_arm'],
+  rightArm: ['right_upper_arm', 'right_shoulder_joint', 'right_arm'],
   leftElbow: ['left_forearm', 'left_hand'],
   rightElbow: ['right_forearm', 'right_hand'],
   leftLeg: ['left_leg', 'left_boot'],
@@ -59,7 +59,12 @@ export function createCharacterController(root, characterId, widthScale = 1) {
   if (!dimensions) throw new Error(`Unknown character: ${characterId}`);
   if (!root?.isObject3D) throw new TypeError('Expected a Three.js character root');
   if (root.userData.boxheadRigged) throw new Error('Character is already rigged');
-  const required = ['head', 'torso', 'left_upper_arm', 'right_upper_arm', 'left_forearm', 'right_forearm', 'left_hand', 'right_hand', 'left_leg', 'right_leg', 'left_boot', 'right_boot'];
+  const shambler = SHAMBLER_IDS.has(characterId);
+  // Player assets split each arm into upper/forearm; the older zombie assets use
+  // one combined left_arm/right_arm mesh plus a separate hand.
+  const required = shambler
+    ? ['head', 'torso', 'left_arm', 'right_arm', 'left_hand', 'right_hand', 'left_leg', 'right_leg', 'left_boot', 'right_boot']
+    : ['head', 'torso', 'left_upper_arm', 'right_upper_arm', 'left_forearm', 'right_forearm', 'left_hand', 'right_hand', 'left_leg', 'right_leg', 'left_boot', 'right_boot'];
   const nodes = {};
   for (const names of Object.values(PARTS)) {
     for (const name of names) nodes[name] = root.getObjectByName(name);
@@ -108,7 +113,6 @@ export function createCharacterController(root, characterId, widthScale = 1) {
 
   // Zombies shamble: a slow, asymmetric cycle that lingers at full extension
   // instead of swinging smoothly. Players keep the quicker, springier gait.
-  const shambler = SHAMBLER_IDS.has(characterId);
   const gait = shambler
     ? { strideRate: 4.4, blendRate: 3.2, legSwing: 0.36, rightLeg: 0.82, armSwing: 0, armDrop: 0, armOut: 0.09, idleRate: 1.1, armForward: 1.5 }
     : { strideRate: 8, blendRate: 5, legSwing: 0.55, rightLeg: 1, armSwing: 0.4, armDrop: 0, armOut: 0, idleRate: 2.4, armForward: 0 };

@@ -1,22 +1,90 @@
 /** Standalone M0 simulation. Coordinates and distances are in map cells; time is in seconds. */
 export interface Vec2 { x: number; y: number }
-export interface PlayerInput { moveX?: number; moveY?: number; fire?: boolean; aimX?: number; aimY?: number }
+export interface PlayerInput {
+  moveX?: number; moveY?: number; fire?: boolean; aimX?: number; aimY?: number;
+  /** Keyboard weapon slot, 1 through 10 (the 0 key), or null. */
+  weaponSlot?: number | null;
+  previousWeapon?: boolean; nextWeapon?: boolean;
+}
+
+export type WeaponId =
+  | 'pistol' | 'uzi' | 'shotgun' | 'baseball_bat' | 'grenade'
+  | 'rocket_launcher' | 'rail_gun' | 'charge_pack' | 'claymore' | 'landmine';
+export type WeaponKind = 'unarmed' | WeaponId;
+export type ZombieKind = 'zombie' | 'strong_zombie' | 'fast_zombie' | 'red_demon';
+
+/** Fixed slot order used by the 1-0 keys and the HUD weapon bar. */
+export const WEAPON_ORDER: readonly WeaponId[] = [
+  'pistol', 'uzi', 'shotgun', 'baseball_bat', 'grenade',
+  'rocket_launcher', 'rail_gun', 'charge_pack', 'claymore', 'landmine',
+];
+export const WEAPON_NAMES: Record<WeaponId, string> = {
+  pistol: '手枪', uzi: '乌兹', shotgun: '霰弹枪', baseball_bat: '球棒', grenade: '手雷',
+  rocket_launcher: '火箭筒', rail_gun: '磁轨炮', charge_pack: '遥控炸药', claymore: '阔剑地雷', landmine: '地雷',
+};
+export interface WeaponSpec {
+  kind: 'gun' | 'shotgun' | 'melee' | 'grenade' | 'rocket' | 'rail' | 'place';
+  cooldown: number;
+  damage: number;
+  pellets?: number;
+  /** Half-angle of the random pellet/round spread in radians. */
+  spread?: number;
+  range?: number;
+  blastRadius?: number;
+  fuse?: number;
+  speed?: number;
+}
+export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
+  pistol: { kind: 'gun', cooldown: 1 / 3, damage: 1, speed: 8 },
+  uzi: { kind: 'gun', cooldown: 0.09, damage: 1, spread: 0.055, speed: 9 },
+  shotgun: { kind: 'shotgun', cooldown: 0.66, damage: 1, pellets: 7, spread: 0.42, range: 4.2, speed: 9 },
+  baseball_bat: { kind: 'melee', cooldown: 0.5, damage: 3, range: 1.35 },
+  grenade: { kind: 'grenade', cooldown: 0.8, damage: 6, fuse: 0.65, speed: 5.2, blastRadius: 2.2 },
+  rocket_launcher: { kind: 'rocket', cooldown: 1, damage: 6, speed: 6.2, blastRadius: 2.4 },
+  rail_gun: { kind: 'rail', cooldown: 1.1, damage: 4, range: 12 },
+  charge_pack: { kind: 'place', cooldown: 0.4, damage: 6, blastRadius: 3 },
+  claymore: { kind: 'place', cooldown: 0.4, damage: 6, blastRadius: 2.4, range: 2 },
+  landmine: { kind: 'place', cooldown: 0.4, damage: 6, blastRadius: 2.4, range: 0.7 },
+};
+const ENEMY_HEALTH: Record<ZombieKind, number> = { zombie: 1, fast_zombie: 1, strong_zombie: 3, red_demon: 6 };
+const ENEMY_DAMAGE: Record<ZombieKind, number> = { zombie: 8, fast_zombie: 6, strong_zombie: 13, red_demon: 18 };
+const ENEMY_SCORE: Record<ZombieKind, number> = { zombie: 10, fast_zombie: 10, strong_zombie: 20, red_demon: 100 };
+const ENEMY_SPEED: Record<ZombieKind, number> = { zombie: 1, fast_zombie: 1.9, strong_zombie: 0.78, red_demon: 1.08 };
+const ENEMY_CYCLE: readonly ZombieKind[] = ['zombie', 'fast_zombie', 'strong_zombie', 'red_demon'];
+
 export interface Player {
   id: number; position: Vec2; facing: Vec2; health: number; lives: number;
   alive: boolean; respawnIn: number; invulnerable: number; sinceDamage: number;
   fireCooldown: number; kills: number; targetId: number | null; moving: boolean;
-  punchAim: Vec2 | null; punchTimer: number;
-  weapon: 'unarmed' | 'pistol';
+  punchAim: Vec2 | null; punchTimer: number; punchWeapon: WeaponId | null;
+  weapon: WeaponKind; weapons: WeaponId[];
 }
-export interface PistolPickup { playerId: number; position: Vec2 }
+/** A weapon lying on the ground. playerId only exists for legacy per-player pistol spawns. */
+export interface WeaponPickup { weapon: WeaponId; position: Vec2; playerId?: number }
+export type PistolPickup = WeaponPickup;
 export interface Medkit { position: Vec2 }
-export interface Enemy { id: number; position: Vec2; speed: number; targetId: number | null; moving: boolean; facing?: Vec2; entryTarget?: Vec2 }
-export interface Bullet { id: number; position: Vec2; velocity: Vec2; ownerId: number }
+export interface Enemy {
+  id: number; position: Vec2; speed: number; targetId: number | null; moving: boolean;
+  facing?: Vec2; entryTarget?: Vec2; kind?: ZombieKind; health?: number;
+}
+export interface Bullet {
+  id: number; position: Vec2; velocity: Vec2; ownerId: number;
+  weapon: WeaponId; damage: number; blastRadius?: number; fuse?: number; range?: number;
+}
+export interface PlacedExplosive {
+  id: number; ownerId: number; kind: 'charge_pack' | 'claymore' | 'landmine';
+  position: Vec2; facing: Vec2; armTime: number;
+}
+export interface WeaponSpawn { weapon: WeaponId; position: Vec2 }
 export type GameEvent =
-  | { type: 'shot'; playerId: number; from: Vec2; to: Vec2; direction: Vec2 }
+  | { type: 'shot'; playerId: number; from: Vec2; to: Vec2; direction: Vec2; weapon: WeaponId }
+  | { type: 'rail'; playerId: number; from: Vec2; to: Vec2; direction: Vec2 }
+  | { type: 'weapon'; playerId: number; weapon: WeaponKind }
+  | { type: 'place'; playerId: number; weapon: WeaponId; position: Vec2 }
+  | { type: 'enemyHit'; playerId: number; enemyId: number; position: Vec2; amount: number }
   | { type: 'hit' | 'punch' | 'blast'; playerId: number; enemyId: number; from: Vec2; to: Vec2; score: number }
   | { type: 'punchSwing'; playerId: number; position: Vec2; facing: Vec2 }
-  | { type: 'pickup'; playerId: number; weapon: 'pistol'; position: Vec2 }
+  | { type: 'pickup'; playerId: number; weapon: WeaponId; position: Vec2 }
   | { type: 'heal'; playerId: number; amount: number; position: Vec2 }
   | { type: 'blood'; position: Vec2; enemyId: number; playerId: number }
   | { type: 'damage'; playerId: number; enemyId: number; amount: number }
@@ -25,12 +93,19 @@ export type GameEvent =
   | { type: 'wave'; wave: number }
   | { type: 'gameOver' };
 export interface GameState {
-  map: readonly string[]; players: Player[]; enemies: Enemy[]; bullets: Bullet[]; pickups: PistolPickup[]; medkits: Medkit[]; wave: number;
+  map: readonly string[]; players: Player[]; enemies: Enemy[]; bullets: Bullet[]; pickups: WeaponPickup[];
+  medkits: Medkit[]; explosives: PlacedExplosive[]; wave: number;
   phase: 'preparing' | 'combat' | 'cleared' | 'gameOver'; phaseTime: number;
   remainingToSpawn: number; score: number; kills: number; multiplier: number;
   highestMultiplier: number; multiplierTime: number; elapsed: number; paused: boolean;
 }
-export interface GameOptions { players?: 1 | 2; seed?: number; map?: readonly string[]; medkits?: readonly Vec2[] }
+export interface GameOptions {
+  players?: 1 | 2; seed?: number; map?: readonly string[]; medkits?: readonly Vec2[];
+  /** Fixed weapon pickups, used by the sandbox arena. */
+  weapons?: readonly WeaponSpawn[];
+  /** Weapons the player starts with; the first one is equipped. */
+  startWeapons?: readonly WeaponId[];
+}
 export const FIXED_STEP = 1 / 60;
 /** Punch range is measured between centers; pickup radius is measured from the player center. */
 export const PUNCH_RANGE = 1, PUNCH_COOLDOWN = 0.5, PICKUP_RADIUS = 0.3;
@@ -57,13 +132,16 @@ export class Game {
   private rng: number;
   private nextEnemyId = 1;
   private nextBulletId = 1;
+  private nextExplosiveId = 1;
   private spawnTimer = 0;
   private spawnWait = 0;
   private events: GameEvent[] = [];
   private readonly cells: Vec2[] = [];
   private readonly entries: Vec2[] = [];
   private readonly medkitSpawns: Medkit[];
+  private readonly weaponSpawns: WeaponSpawn[];
   private readonly playerCount: 1 | 2;
+  private readonly startWeapons: readonly WeaponId[];
 
   constructor(options: GameOptions = {}) {
     const map = [...(options.map ?? DEFAULT_MAP)];
@@ -76,6 +154,12 @@ export class Game {
       if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) throw new Error('Medkit positions must be finite');
       return { position: copy(pos) };
     });
+    this.weaponSpawns = (options.weapons ?? []).map(spawn => {
+      if (!WEAPON_ORDER.includes(spawn.weapon)) throw new Error(`Unknown weapon: ${spawn.weapon}`);
+      if (!Number.isFinite(spawn.position.x) || !Number.isFinite(spawn.position.y)) throw new Error('Weapon positions must be finite');
+      return { weapon: spawn.weapon, position: copy(spawn.position) };
+    });
+    this.startWeapons = (options.startWeapons ?? []).filter(weapon => WEAPON_ORDER.includes(weapon));
     this.rng = (options.seed ?? 1) >>> 0;
     for (let y = 0; y < map.length; y++) for (let x = 0; x < map[0].length; x++) {
       if (map[y][x] !== '.') continue;
@@ -91,18 +175,23 @@ export class Game {
     if (starts.length < this.playerCount) throw new Error('Map needs one open cell per player');
     const players: Player[] = Array.from({ length: this.playerCount }, (_, i) => ({
       id: i + 1, position: copy(starts[i]), facing: { x: 1, y: 0 }, health: 100, lives: 3,
-      alive: true, respawnIn: 0, invulnerable: 0, sinceDamage: 0, fireCooldown: 0, kills: 0, targetId: null, moving: false, punchAim: null, punchTimer: 0, weapon: 'unarmed',
+      alive: true, respawnIn: 0, invulnerable: 0, sinceDamage: 0, fireCooldown: 0, kills: 0, targetId: null,
+      moving: false, punchAim: null, punchTimer: 0, punchWeapon: null,
+      weapon: this.startWeapons[0] ?? 'unarmed', weapons: [...this.startWeapons],
     }));
     // Prefer a nearby free cell, keeping pickups and starting positions distinct when possible.
     const occupied = [...players.map(p => p.position)];
-    const pickups = players.map(p => {
-      const field = this.flow(p.position, map);
-      const ranked = [...this.cells].sort((a, b) => field[Math.floor(a.y)][Math.floor(a.x)] - field[Math.floor(b.y)][Math.floor(b.x)]);
-      const position = ranked.find(c => !occupied.some(o => dist(c, o) < 1e-8)) ?? p.position;
-      occupied.push(position);
-      return { playerId: p.id, position: copy(position) };
-    });
-    this.state = { map, players, enemies: [], bullets: [], pickups, medkits: this.medkitSpawns.map(m => ({ position: copy(m.position) })), wave: 1, phase: 'preparing', phaseTime: 3,
+    const pickups: WeaponPickup[] = this.weaponSpawns.length
+      ? this.weaponSpawns.map(spawn => ({ weapon: spawn.weapon, position: copy(spawn.position) }))
+      : players.map(p => {
+        const field = this.flow(p.position, map);
+        const ranked = [...this.cells].sort((a, b) => field[Math.floor(a.y)][Math.floor(a.x)] - field[Math.floor(b.y)][Math.floor(b.x)]);
+        const position = ranked.find(c => !occupied.some(o => dist(c, o) < 1e-8)) ?? p.position;
+        occupied.push(position);
+        return { playerId: p.id, weapon: 'pistol' as const, position: copy(position) };
+      });
+    this.state = { map, players, enemies: [], bullets: [], pickups,
+      medkits: this.medkitSpawns.map(m => ({ position: copy(m.position) })), explosives: [], wave: 1, phase: 'preparing', phaseTime: 3,
       remainingToSpawn: 0, score: 0, kills: 0, multiplier: 1, highestMultiplier: 1,
       multiplierTime: 0, elapsed: 0, paused: false };
   }
@@ -221,7 +310,7 @@ export class Game {
     this.state.medkits = this.medkitSpawns.map(m => ({ position: copy(m.position) }));
     this.state.remainingToSpawn = Math.ceil((10 + 5 * (level - 1)) * (this.playerCount === 2 ? 1.7 : 1));
     this.state.phase = 'combat'; this.state.phaseTime = 0; this.spawnTimer = 0; this.spawnWait = 0;
-    for (const player of this.state.players) { player.punchAim = null; player.punchTimer = 0; }
+    for (const player of this.state.players) { player.punchAim = null; player.punchTimer = 0; player.punchWeapon = null; }
     this.events.push({ type: 'wave', wave: this.state.wave });
   }
   private step(inputs: readonly PlayerInput[]): void {
@@ -254,11 +343,20 @@ export class Game {
       const aimLength = Math.hypot(aimX, aimY);
       if (aimLength > 0.001) p.facing = { x: aimX / aimLength, y: aimY / aimLength };
       else if (length > 0) p.facing = { x: x / Math.min(length, 1), y: y / Math.min(length, 1) };
-      const pickup = s.pickups.find(item => item.playerId === p.id && dist(item.position, p.position) <= PICKUP_RADIUS && this.hasLineOfSight(p.position, item.position));
-      if (pickup && p.weapon === 'unarmed') {
-        p.weapon = 'pistol'; p.targetId = null;
+      this.switchWeapon(p, input);
+      const pickup = s.pickups.find(item =>
+        (item.playerId === undefined || item.playerId === p.id) &&
+        !p.weapons.includes(item.weapon) &&
+        dist(item.position, p.position) <= PICKUP_RADIUS &&
+        this.hasLineOfSight(p.position, item.position),
+      );
+      if (pickup) {
+        p.weapons.push(pickup.weapon);
+        p.weapons.sort((a, b) => WEAPON_ORDER.indexOf(a) - WEAPON_ORDER.indexOf(b));
+        p.weapon = pickup.weapon;
+        p.targetId = null;
         s.pickups = s.pickups.filter(item => item !== pickup);
-        this.events.push({ type: 'pickup', playerId: p.id, weapon: 'pistol', position: copy(pickup.position) });
+        this.events.push({ type: 'pickup', playerId: p.id, weapon: pickup.weapon, position: copy(pickup.position) });
       }
       const medkit = s.medkits.find(item => dist(item.position, p.position) <= MEDKIT_RADIUS);
       if (medkit && p.health < 100) {
@@ -269,51 +367,91 @@ export class Game {
       }
       if (input.fire && p.fireCooldown <= 1e-10) this.shoot(p);
     }
-    // Unarmed hits land when the visible punch reaches full extension.
+    // Melee hits land when the visible punch or bat swing reaches full extension.
     for (const p of s.players) {
       if (p.punchTimer <= 0) continue;
       p.punchTimer -= dt;
       if (p.punchTimer > 0) continue;
       p.punchTimer = 0;
       const aim = p.punchAim;
+      const meleeWeapon = p.punchWeapon;
       p.punchAim = null;
+      p.punchWeapon = null;
       if (!p.alive || !aim) continue;
+      const spec = meleeWeapon ? WEAPON_SPECS[meleeWeapon] : undefined;
+      const range = spec?.range ?? PUNCH_RANGE;
+      const damage = spec?.damage ?? 1;
       let target: Enemy | undefined;
       let closest = Infinity;
       for (const enemy of s.enemies) {
         const dx = enemy.position.x - p.position.x, dy = enemy.position.y - p.position.y;
         const distance = Math.hypot(dx, dy);
-        if (distance > PUNCH_RANGE) continue;
+        if (distance > range) continue;
         const facingDot = distance > 1e-6 ? (dx * aim.x + dy * aim.y) / distance : 1;
         if (facingDot < PUNCH_COS) continue;
         if (!this.hasLineOfSight(p.position, enemy.position)) continue;
         if (distance < closest) { closest = distance; target = enemy; }
       }
-      if (target) this.eliminate(p, target, 'punch');
+      if (target) this.damageEnemy(p, target, damage, 'punch');
     }
-    // Bullets travel independently and hit whatever is in their path.
+    // Bullets, rockets and grenades travel independently and hit whatever is in their path.
     for (let i = s.bullets.length - 1; i >= 0; i--) {
       const bullet = s.bullets[i];
       bullet.position.x += bullet.velocity.x * dt;
       bullet.position.y += bullet.velocity.y * dt;
+      const owner = s.players.find(p => p.id === bullet.ownerId);
+      if (bullet.fuse !== undefined) {
+        // Thrown grenades arc over walls and explode on their fuse.
+        bullet.fuse -= dt;
+        if (bullet.fuse <= 0) {
+          s.bullets.splice(i, 1);
+          this.explodeAt(owner, bullet.position, bullet.blastRadius ?? 2, bullet.damage);
+        }
+        continue;
+      }
       const bx = Math.floor(bullet.position.x), by = Math.floor(bullet.position.y);
+      if (bullet.range !== undefined) {
+        bullet.range -= Math.hypot(bullet.velocity.x, bullet.velocity.y) * dt;
+        if (bullet.range <= 0) { s.bullets.splice(i, 1); continue; }
+      }
       if (this.opaque(bx, by)) {
         s.bullets.splice(i, 1);
+        if (bullet.blastRadius) this.explodeAt(owner, bullet.position, bullet.blastRadius, bullet.damage);
         continue;
       }
       const target = s.enemies.find(e => dist(e.position, bullet.position) <= ENEMY_RADIUS + BULLET_RADIUS);
       if (target) {
-        const owner = s.players.find(p => p.id === bullet.ownerId);
         s.bullets.splice(i, 1);
-        if (owner) this.eliminate(owner, target, 'hit');
+        if (bullet.blastRadius) this.explodeAt(owner, target.position, bullet.blastRadius, bullet.damage);
+        else if (owner) this.damageEnemy(owner, target, bullet.damage, 'hit');
         continue;
       }
       // Drums detonate when a bullet reaches their cell; the blast clears nearby drums too.
       if (this.barrelAt(bx, by)) {
-        const owner = s.players.find(p => p.id === bullet.ownerId);
         s.bullets.splice(i, 1);
         this.explodeBarrel(owner, { x: bx + 0.5, y: by + 0.5 });
       }
+    }
+    // Armed mines and claymores watch for enemies stepping into their trigger zone.
+    for (const explosive of [...s.explosives]) {
+      if (explosive.kind === 'charge_pack') continue;
+      explosive.armTime = Math.max(0, explosive.armTime - dt);
+      if (explosive.armTime > 0) continue;
+      const spec = WEAPON_SPECS[explosive.kind];
+      const trigger = spec.range ?? 1;
+      const armed = s.enemies.some(enemy => {
+        const dx = enemy.position.x - explosive.position.x, dy = enemy.position.y - explosive.position.y;
+        const distance = Math.hypot(dx, dy);
+        if (distance > trigger) return false;
+        if (explosive.kind === 'claymore' && distance > 1e-6) {
+          return (dx * explosive.facing.x + dy * explosive.facing.y) / distance >= 0.25;
+        }
+        return true;
+      });
+      if (!armed) continue;
+      s.explosives = s.explosives.filter(item => item !== explosive);
+      const owner = s.players.find(p => p.id === explosive.ownerId);
+      this.explodeAt(owner, explosive.position, spec.blastRadius ?? 2, spec.damage);
     }
     if (s.phase === 'preparing' || s.phase === 'cleared') {
       s.phaseTime -= dt;
@@ -336,8 +474,13 @@ export class Game {
           let ox = 0, oy = 0;
           if (entry.x < 1) ox = -1.5; else if (entry.x > mapWidth - 1) ox = 1.5;
           if (entry.y < 1) oy = -1.5; else if (entry.y > mapHeight - 1) oy = 1.5;
+          const kind = ENEMY_CYCLE[(this.nextEnemyId - 1) % ENEMY_CYCLE.length];
           const spawn = { x: entry.x + ox, y: entry.y + oy };
-          s.enemies.push({ id: this.nextEnemyId++, position: spawn, entryTarget: copy(entry), speed: (0.45 + this.random() * 0.35) * Math.min(1 + 0.04 * (Math.min(s.wave, 100) - 1), 1.5), targetId: null, moving: false });
+          s.enemies.push({
+            id: this.nextEnemyId++, position: spawn, entryTarget: copy(entry),
+            speed: (0.45 + this.random() * 0.35) * ENEMY_SPEED[kind] * Math.min(1 + 0.04 * (Math.min(s.wave, 100) - 1), 1.5),
+            targetId: null, moving: false, kind, health: ENEMY_HEALTH[kind],
+          });
           s.remainingToSpawn--; this.spawnWait = 0;
           this.spawnTimer += Math.max(0.25, 1 - 0.01 * (Math.min(s.wave, 100) - 1)) / (this.playerCount === 2 ? 1.7 : 1);
           this.spawnTimer = Math.max(0, this.spawnTimer);
@@ -387,36 +530,172 @@ export class Game {
     this.separateEnemies(s.enemies, dt);
     for (const enemy of s.enemies) {
       for (const p of living) if (p.alive && p.invulnerable <= 0 && dist(p.position, enemy.position) < PLAYER_RADIUS + ENEMY_RADIUS) {
-        this.damage(p, enemy.id);
+        this.damage(p, enemy.id, ENEMY_DAMAGE[enemy.kind ?? 'zombie']);
         if (this.isGameOver()) return;
       }
     }
     if (s.remainingToSpawn === 0 && s.enemies.length === 0) { s.phase = 'cleared'; s.phaseTime = 2; }
   }
+  /** Number keys select a fixed slot; Q/E (gamepad bumpers) cycle through owned weapons. */
+  private switchWeapon(player: Player, input: PlayerInput): void {
+    let next: WeaponId | undefined;
+    if (input.weaponSlot !== null && input.weaponSlot !== undefined) {
+      const desired = WEAPON_ORDER[input.weaponSlot - 1];
+      if (desired && player.weapons.includes(desired)) next = desired;
+    } else if (input.previousWeapon || input.nextWeapon) {
+      const owned = WEAPON_ORDER.filter(weapon => player.weapons.includes(weapon));
+      if (owned.length) {
+        const current = owned.indexOf(player.weapon as WeaponId);
+        const step = input.nextWeapon ? 1 : -1;
+        next = owned[(current < 0 ? 0 : current + step + owned.length) % owned.length];
+      }
+    }
+    if (!next || next === player.weapon) return;
+    player.weapon = next;
+    this.events.push({ type: 'weapon', playerId: player.id, weapon: next });
+  }
+
   private shoot(player: Player): void {
     const length = Math.hypot(player.facing.x, player.facing.y);
     const direction = length > 1e-6
       ? { x: player.facing.x / length, y: player.facing.y / length }
       : { x: 1, y: 0 };
     player.targetId = null;
-    const unarmed = player.weapon === 'unarmed';
-    if (unarmed) {
+    if (player.weapon === 'unarmed') {
       player.fireCooldown = PUNCH_COOLDOWN;
       player.punchAim = copy(direction);
+      player.punchWeapon = null;
       player.punchTimer = PUNCH_IMPACT;
       this.events.push({ type: 'punchSwing', playerId: player.id, position: copy(player.position), facing: copy(direction) });
       return;
     }
-    player.fireCooldown = 1 / (this.state.highestMultiplier >= 3 ? 4 : 3);
+    const weapon = player.weapon;
+    const spec = WEAPON_SPECS[weapon];
+    player.fireCooldown = spec.cooldown;
     const from = { x: player.position.x + direction.x * 0.35, y: player.position.y + direction.y * 0.35 };
+    if (weapon === 'baseball_bat') {
+      player.punchAim = copy(direction);
+      player.punchWeapon = weapon;
+      player.punchTimer = PUNCH_IMPACT;
+      this.events.push({ type: 'punchSwing', playerId: player.id, position: copy(player.position), facing: copy(direction) });
+      return;
+    }
+    if (weapon === 'charge_pack') {
+      const charges = this.state.explosives.filter(item => item.ownerId === player.id && item.kind === 'charge_pack');
+      if (charges.length) {
+        this.state.explosives = this.state.explosives.filter(item => !charges.includes(item));
+        for (const charge of charges) this.explodeAt(player, charge.position, spec.blastRadius ?? 2, spec.damage);
+        return;
+      }
+      this.placeExplosive(player, weapon);
+      return;
+    }
+    if (weapon === 'claymore' || weapon === 'landmine') {
+      this.placeExplosive(player, weapon);
+      return;
+    }
+    if (weapon === 'rail_gun') {
+      this.fireRail(player, direction, from, spec);
+      return;
+    }
     const to = { x: from.x + direction.x * 0.2, y: from.y + direction.y * 0.2 };
-    this.events.push({ type: 'shot', playerId: player.id, from: copy(from), to: copy(to), direction: copy(direction) });
+    this.events.push({ type: 'shot', playerId: player.id, from: copy(from), to: copy(to), direction: copy(direction), weapon });
+    if (weapon === 'shotgun') {
+      for (let i = 0; i < (spec.pellets ?? 1); i++) {
+        const spread = ((i / Math.max(1, (spec.pellets ?? 1) - 1)) * 2 - 1) * (spec.spread ?? 0)
+          + (this.random() - 0.5) * (spec.spread ?? 0) * 0.35;
+        const pelletDirection = { x: direction.x * Math.cos(spread) - direction.y * Math.sin(spread), y: direction.x * Math.sin(spread) + direction.y * Math.cos(spread) };
+        this.spawnBullet(player, from, pelletDirection, weapon, spec);
+      }
+      return;
+    }
+    if (spec.spread) {
+      const spread = (this.random() - 0.5) * 2 * spec.spread;
+      const cos = Math.cos(spread), sin = Math.sin(spread);
+      const dx = direction.x * cos - direction.y * sin;
+      const dy = direction.x * sin + direction.y * cos;
+      direction.x = dx; direction.y = dy;
+    }
+    this.spawnBullet(player, from, direction, weapon, spec);
+  }
+
+  private spawnBullet(player: Player, from: Vec2, direction: Vec2, weapon: WeaponId, spec: WeaponSpec): void {
+    const speed = spec.speed ?? BULLET_SPEED;
     this.state.bullets.push({
-      id: this.nextBulletId++,
-      position: copy(from),
-      velocity: { x: direction.x * BULLET_SPEED, y: direction.y * BULLET_SPEED },
-      ownerId: player.id,
+      id: this.nextBulletId++, position: copy(from),
+      velocity: { x: direction.x * speed, y: direction.y * speed },
+      ownerId: player.id, weapon, damage: spec.damage,
+      blastRadius: spec.blastRadius, fuse: spec.fuse,
+      range: spec.kind === 'shotgun' ? spec.range : undefined,
     });
+  }
+
+  private fireRail(player: Player, direction: Vec2, from: Vec2, spec: WeaponSpec): void {
+    const range = spec.range ?? 12;
+    let distance = range;
+    // Clip the beam at the first wall so it cannot shine through solid cover.
+    for (let travelled = 0; travelled <= range; travelled += 0.08) {
+      const x = from.x + direction.x * travelled, y = from.y + direction.y * travelled;
+      if (this.opaque(Math.floor(x), Math.floor(y))) { distance = Math.max(0, travelled - 0.08); break; }
+    }
+    const to = { x: from.x + direction.x * distance, y: from.y + direction.y * distance };
+    this.events.push({ type: 'shot', playerId: player.id, from: copy(from), to: copy(to), direction: copy(direction), weapon: 'rail_gun' });
+    this.events.push({ type: 'rail', playerId: player.id, from: copy(from), to: copy(to), direction: copy(direction) });
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    for (const enemy of [...this.state.enemies]) {
+      const vx = enemy.position.x - from.x, vy = enemy.position.y - from.y;
+      const projection = vx * direction.x + vy * direction.y;
+      if (projection < 0 || projection > length) continue;
+      const perpendicular = Math.abs(vx * direction.y - vy * direction.x);
+      if (perpendicular > ENEMY_RADIUS + 0.12) continue;
+      if (!this.hasLineOfSight(from, enemy.position)) continue;
+      this.damageEnemy(player, enemy, spec.damage, 'hit');
+    }
+  }
+
+  private placeExplosive(player: Player, weapon: 'charge_pack' | 'claymore' | 'landmine'): void {
+    const spec = WEAPON_SPECS[weapon];
+    const length = Math.hypot(player.facing.x, player.facing.y);
+    const facing = length > 1e-6 ? { x: player.facing.x / length, y: player.facing.y / length } : { x: 1, y: 0 };
+    const forward = weapon === 'claymore' ? 0.45 : weapon === 'landmine' ? 0 : 0.2;
+    const position = { x: player.position.x + facing.x * forward, y: player.position.y + facing.y * forward };
+    const own = this.state.explosives.filter(item => item.ownerId === player.id);
+    if (own.length >= 8) this.state.explosives = this.state.explosives.filter(item => item !== own[0]);
+    this.state.explosives.push({
+      id: this.nextExplosiveId++, ownerId: player.id, kind: weapon, position: copy(position), facing: copy(facing),
+      armTime: weapon === 'claymore' ? 0.6 : weapon === 'landmine' ? 0.35 : 0,
+    });
+    this.events.push({ type: 'place', playerId: player.id, weapon, position: copy(position) });
+  }
+
+  /** Damage one enemy, only scoring and reporting a death once its health reaches zero. */
+  private damageEnemy(player: Player | undefined, target: Enemy, amount: number, type: 'hit' | 'punch' | 'blast'): void {
+    target.health = (target.health ?? 1) - amount;
+    if (target.health > 0) {
+      this.events.push({ type: 'enemyHit', playerId: player?.id ?? 0, enemyId: target.id, position: copy(target.position), amount });
+      return;
+    }
+    this.eliminate(player, target, type);
+  }
+
+  /** Blast a point, hurting enemies and chaining into nearby drums behind cover. */
+  private explodeAt(owner: Player | undefined, origin: Vec2, radius: number, damage: number): void {
+    const blast = copy(origin);
+    this.events.push({ type: 'explosion', position: copy(blast), radius });
+    for (const enemy of [...this.state.enemies]) {
+      if (dist(enemy.position, blast) > radius) continue;
+      if (!this.hasLineOfSight(blast, enemy.position)) continue;
+      this.damageEnemy(owner, enemy, damage, 'blast');
+    }
+    for (let y = Math.floor(blast.y - radius); y <= Math.floor(blast.y + radius); y++) {
+      if (y < 0 || y >= this.state.map.length) continue;
+      for (let x = Math.floor(blast.x - radius); x <= Math.floor(blast.x + radius); x++) {
+        if (x < 0 || x >= this.state.map[0].length || !this.barrelAt(x, y)) continue;
+        const center = { x: x + 0.5, y: y + 0.5 };
+        if (dist(center, blast) > radius || !this.hasLineOfSight(blast, center)) continue;
+        this.explodeBarrel(owner, center);
+      }
+    }
   }
   /** Detonate a drum, blasting zombies and players in range and chaining into nearby drums. */
   private explodeBarrel(owner: Player | undefined, origin: Vec2): void {
@@ -458,7 +737,7 @@ export class Game {
     if (player) player.kills++;
     this.state.kills++; this.state.multiplier = Math.min(999, this.state.multiplier + 1);
     this.state.highestMultiplier = Math.max(this.state.highestMultiplier, this.state.multiplier);
-    const points = 10 * this.state.multiplier;
+    const points = ENEMY_SCORE[target.kind ?? 'zombie'] * this.state.multiplier;
     this.state.score += points; this.state.multiplierTime = decayInterval(this.state.multiplier);
     this.events.push({ type, playerId: player?.id ?? 0, enemyId: target.id, from: copy(player?.position ?? target.position), to: copy(target.position), score: points });
     this.events.push({ type: 'blood', position: copy(target.position), enemyId: target.id, playerId: player?.id ?? 0 });
@@ -469,7 +748,7 @@ export class Game {
     this.events.push({ type: 'damage', playerId: player.id, enemyId, amount });
     if (player.health > 0) return;
     player.alive = false; player.moving = false; player.lives--; player.respawnIn = player.lives > 0 ? 4 : 0; player.targetId = null;
-    player.punchAim = null; player.punchTimer = 0;
+    player.punchAim = null; player.punchTimer = 0; player.punchWeapon = null;
     this.events.push({ type: 'death', playerId: player.id });
     if (this.state.players.every(p => !p.alive && p.lives === 0)) { this.state.phase = 'gameOver'; this.events.push({ type: 'gameOver' }); }
   }
@@ -479,7 +758,7 @@ export class Game {
       return nearest(b) - nearest(a);
     });
     player.position = copy(ranked[0]); player.health = 100; player.alive = true; player.respawnIn = 0;
-    player.punchAim = null; player.punchTimer = 0;
+    player.punchAim = null; player.punchTimer = 0; player.punchWeapon = null;
     player.invulnerable = 2; player.sinceDamage = 0; this.events.push({ type: 'respawn', playerId: player.id });
   }
 }

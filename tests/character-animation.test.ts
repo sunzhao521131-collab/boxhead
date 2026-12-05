@@ -17,6 +17,16 @@ function createPlayer() {
   return createCharacterController(root, 'player');
 }
 
+function createZombie() {
+  const root = new THREE.Group();
+  for (const name of ['head', 'torso', 'left_arm', 'right_arm', 'left_hand', 'right_hand', 'left_leg', 'right_leg', 'left_boot', 'right_boot']) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1));
+    mesh.name = name;
+    root.add(mesh);
+  }
+  return createCharacterController(root, 'zombie');
+}
+
 describe('枪械射击姿势', () => {
   it('持续开火时手臂保持前伸，只在射击时轻微后坐', () => {
     const controller = createPlayer();
@@ -37,5 +47,19 @@ describe('枪械射击姿势', () => {
     controller.triggerShoot();
     for (let frame = 0; frame < 60; frame++) controller.update(1 / 60);
     expect(controller.pivots.rightArm.rotation.x).toBeGreaterThan(-0.1);
+  });
+});
+
+describe('僵尸合并手臂模型', () => {
+  it('left_arm/right_arm 模型也能绑定关节并播放行走动作', () => {
+    const controller = createZombie();
+    controller.setAction('walk');
+    controller.update(0.1);
+    const first = controller.pivots.leftLeg.rotation.x;
+    controller.update(0.2);
+    const second = controller.pivots.leftLeg.rotation.x;
+    expect(first).not.toBe(second);
+    expect(Math.abs(second)).toBeGreaterThan(0.01);
+    expect(controller.pivots.leftArm.rotation.x).toBeLessThan(-1);
   });
 });

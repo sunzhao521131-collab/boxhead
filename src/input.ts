@@ -37,6 +37,7 @@ export class InputManager {
   private readonly pending: [Pending, Pending] = [emptyPending(), emptyPending()];
   private readonly previousPadButtons: [boolean[], boolean[]] = [[], []];
   private readonly padIndices: [number | null, number | null] = [null, null];
+  private readonly touch = { moveX: 0, moveY: 0, fire: false };
   private active = true;
   private disposed = false;
 
@@ -95,13 +96,58 @@ export class InputManager {
     this.previousPadButtons[1] = [];
     this.padIndices[0] = null;
     this.padIndices[1] = null;
+    this.touch.moveX = 0;
+    this.touch.moveY = 0;
+    this.touch.fire = false;
+  }
+
+  /** Continuous movement from an on-screen stick, in the range -1 through 1. */
+  setTouchMovement(x: number, y: number): void {
+    const length = Math.hypot(x, y);
+    if (length > 1) { x /= length; y /= length; }
+    this.touch.moveX = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
+    this.touch.moveY = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
+  }
+
+  /** Hold-to-fire state from an on-screen button. */
+  setTouchFire(fire: boolean): void {
+    this.touch.fire = fire;
+  }
+
+  /** Queue a fixed weapon slot selection (1 through 10) from the on-screen weapon bar. */
+  pressWeaponSlot(slot: number): void {
+    if (Number.isInteger(slot) && slot >= 1 && slot <= 10) this.pending[0].weaponSlot = slot;
+  }
+
+  /** Queue a previous/next weapon cycle from an on-screen button. */
+  pressWeaponStep(direction: -1 | 1): void {
+    if (direction < 0) this.pending[0].previousWeapon = true;
+    else this.pending[0].nextWeapon = true;
+  }
+
+  /** Queue a pause toggle from an on-screen button. */
+  pressPause(): void {
+    this.pending[0].pause = true;
   }
 
   /** Poll both players together. Gamepad buttons are edge-detected between samples. */
   sample(): [PlayerInput, PlayerInput] {
     const neutral = (): PlayerInput => ({ moveX: 0, moveY: 0, aimX: 0, aimY: 0, fire: false, firePressed: false,
       previousWeapon: false, nextWeapon: false, weaponSlot: null, pause: false });
-    if (!this.active || this.disposed) return [neutral(), neutral()];
+    if (!this.active || this.disposed) {
+      // Touch controls keep working even when the browser reports the page as unfocused.
+      if (this.touch.moveX !== 0 || this.touch.moveY !== 0 || this.touch.fire || this.pending[0].weaponSlot !== null
+        || this.pending[0].previousWeapon || this.pending[0].nextWeapon || this.pending[0].pause) {
+        const pending = this.pending[0];
+        this.pending[0] = emptyPending();
+        return [{
+          ...neutral(), moveX: this.touch.moveX, moveY: this.touch.moveY, fire: this.touch.fire,
+          previousWeapon: pending.previousWeapon, nextWeapon: pending.nextWeapon,
+          weaponSlot: pending.weaponSlot, pause: pending.pause,
+        }, neutral()];
+      }
+      return [neutral(), neutral()];
+    }
 
     const pads = typeof navigator.getGamepads === 'function'
       ? Array.from(navigator.getGamepads()).filter((pad): pad is Gamepad => !!pad && pad.connected)
@@ -136,6 +182,10 @@ export class InputManager {
       const down = i === 0 ? 'KeyS' : 'ArrowDown';
       let moveX = Number(this.keys.has(right)) - Number(this.keys.has(left)) + axis(0);
       let moveY = Number(this.keys.has(down)) - Number(this.keys.has(up)) + axis(1);
+      if (i === 0) {
+        moveX += this.touch.moveX;
+        moveY += this.touch.moveY;
+      }
       const length = Math.hypot(moveX, moveY);
       if (length > 1) { moveX /= length; moveY /= length; }
       let aimX = axis(2), aimY = axis(3);
@@ -144,7 +194,7 @@ export class InputManager {
       const pending = this.pending[i];
       const state: PlayerInput = {
         moveX, moveY, aimX, aimY,
-        fire: this.keys.has(i === 0 ? 'Space' : 'ShiftRight') || !!buttons[7],
+        fire: this.keys.has(i === 0 ? 'Space' : 'ShiftRight') || !!buttons[7] || (i === 0 && this.touch.fire),
         firePressed: pending.firePressed || pressed(7),
         previousWeapon: pending.previousWeapon || pressed(4),
         nextWeapon: pending.nextWeapon || pressed(5),

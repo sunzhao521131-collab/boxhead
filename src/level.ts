@@ -1,4 +1,4 @@
-import type { Vec2 } from './game';
+import type { Vec2, WeaponId, WeaponSpawn } from './game';
 
 /** A playable map plus its non-grid level decorations. */
 export interface LevelDefinition {
@@ -9,7 +9,16 @@ export interface LevelDefinition {
   patches: { x: number; z: number };
   /** Medkit positions in simulation cell coordinates. */
   medkits: readonly Vec2[];
+  /** Fixed weapon pickups laid out in the arena. */
+  weapons: readonly WeaponSpawn[];
 }
+
+const WEAPON_ROW: readonly WeaponId[] = [
+  'pistol', 'uzi', 'shotgun', 'baseball_bat', 'grenade',
+  'rocket_launcher', 'rail_gun', 'charge_pack', 'claymore', 'landmine',
+];
+const weaponRow = (y: number, startX = 1.5): WeaponSpawn[] =>
+  WEAPON_ROW.map((weapon, index) => ({ weapon, position: { x: startX + index, y } }));
 
 const BARREL_ROW = '.B..B..B..B.';
 const OPEN_ROW = '............';
@@ -20,6 +29,7 @@ const SAND_ARENA: LevelDefinition = {
   description: '开阔沙地，四列油桶，适合热身',
   map: [BARREL_ROW, OPEN_ROW, BARREL_ROW, OPEN_ROW, BARREL_ROW, OPEN_ROW, BARREL_ROW, OPEN_ROW],
   patches: { x: 5.5, z: 3.5 },
+  weapons: weaponRow(5.5),
   medkits: [0, 2, 4, 6].flatMap((row) => [
     { x: 3, y: row + 0.5 },
     { x: 9, y: row + 0.5 },
@@ -41,6 +51,7 @@ const WALL_CORRIDOR: LevelDefinition = {
     '............',
   ],
   patches: { x: 5.5, z: 3.5 },
+  weapons: weaponRow(7.5),
   medkits: [
     { x: 3.5, y: 1.5 }, { x: 8.5, y: 1.5 },
     { x: 3.5, y: 5.5 }, { x: 8.5, y: 5.5 },
@@ -63,6 +74,7 @@ const BARREL_MAZE: LevelDefinition = {
     '.B..B..B..B.',
   ],
   patches: { x: 5.5, z: 3.5 },
+  weapons: weaponRow(3.5, 0.5),
   medkits: [
     { x: 3.5, y: 0.5 }, { x: 8.5, y: 0.5 },
     { x: 5.5, y: 2.5 }, { x: 10.5, y: 3.5 },

@@ -16,27 +16,48 @@ export interface RenderCharacter extends RenderObject {
   moving?: boolean;
 }
 
+export type RenderWeaponId =
+  | 'pistol' | 'uzi' | 'shotgun' | 'baseball_bat' | 'grenade'
+  | 'rocket_launcher' | 'rail_gun' | 'charge_pack' | 'claymore' | 'landmine';
+export type RenderZombieKind = 'zombie' | 'strong_zombie' | 'fast_zombie' | 'red_demon';
+
 export interface RenderPlayer extends RenderCharacter {
   /** Set false to hide the attached pistol. Defaults to true. */
   pistol?: boolean;
+  /** Currently equipped weapon; overrides the pistol flag when present. */
+  weapon?: 'unarmed' | RenderWeaponId;
   /** Defaults to player2 for numeric player id 2, player otherwise. */
   model?: 'player' | 'player2';
 }
 
-/** Ground pistol pickup; id must be stable while the pickup exists. */
-export interface RenderPickup extends RenderObject {}
+/** Ground weapon pickup; id must be stable while the pickup exists. */
+export interface RenderPickup extends RenderObject {
+  /** Weapon model shown on the ground. Defaults to pistol. */
+  model?: RenderWeaponId;
+  /** Draw the yellow pickup ring. Defaults to true. */
+  marker?: boolean;
+  /** Lay the model nearly flat on the ground for placed explosives. */
+  flat?: boolean;
+}
 
-export interface RenderZombie extends RenderCharacter {}
+export interface RenderZombie extends RenderCharacter {
+  /** Which zombie model to use. Defaults to the ordinary zombie. */
+  model?: RenderZombieKind;
+  /** Optional visual size multiplier; contact shadow follows it. */
+  scale?: number;
+}
 
 export interface RenderBlood extends RenderObject {
   /** Radius in world units. Defaults to 0.25. */
   radius?: number;
 }
 
-/** A flying pistol bullet; vx/vz are world-space velocity components. */
+/** A flying projectile; vx/vz are world-space velocity components. */
 export interface RenderBullet extends RenderObject {
   vx?: number;
   vz?: number;
+  /** Used to size rockets and grenades differently from bullets. */
+  weapon?: RenderWeaponId;
 }
 
 export interface RenderState {
@@ -133,17 +154,42 @@ const EXPLOSION_LOBES = 4;
 const EXPLOSION_DEBRIS = 9;
 const EXPLOSION_LIFETIME = 8;
 
-type ModelName = 'player' | 'player2' | 'zombie' | 'pistol' | 'wall_straight' | 'floor' | 'barrel' | 'medkit' | 'patches';
+type ModelName =
+  | 'player' | 'player2' | 'zombie' | 'strong_zombie' | 'fast_zombie' | 'red_demon'
+  | 'pistol' | 'uzi' | 'shotgun' | 'baseball_bat' | 'grenade' | 'rocket_launcher'
+  | 'rail_gun' | 'charge_pack' | 'claymore' | 'landmine'
+  | 'wall_straight' | 'floor' | 'barrel' | 'medkit' | 'patches';
 type Category = 'players' | 'zombies' | 'walls' | 'floors' | 'pickups' | 'barrels' | 'medkits' | 'patches';
 
-const MODEL_NAMES: readonly ModelName[] = ['player', 'player2', 'zombie', 'pistol', 'wall_straight', 'floor', 'barrel', 'medkit', 'patches'];
+const MODEL_NAMES: readonly ModelName[] = [
+  'player', 'player2', 'zombie', 'strong_zombie', 'fast_zombie', 'red_demon',
+  'pistol', 'uzi', 'shotgun', 'baseball_bat', 'grenade', 'rocket_launcher',
+  'rail_gun', 'charge_pack', 'claymore', 'landmine',
+  'wall_straight', 'floor', 'barrel', 'medkit', 'patches',
+];
 const MODEL_PATHS: Record<ModelName, string> = {
   player: 'characters/player.glb', player2: 'characters/player2.glb', zombie: 'characters/zombie.glb',
-  pistol: 'weapons/pistol.glb', wall_straight: 'environment/wall_straight.glb',
-  floor: 'environment/floor.glb', barrel: 'environment/barrel.glb', medkit: 'environment/medkit.glb',
-  patches: 'environment/sand_patches.glb',
+  strong_zombie: 'characters/strong_zombie.glb', fast_zombie: 'characters/fast_zombie.glb', red_demon: 'characters/red_demon.glb',
+  pistol: 'weapons/pistol.glb', uzi: 'weapons/uzi.glb', shotgun: 'weapons/shotgun.glb',
+  baseball_bat: 'weapons/baseball_bat.glb', grenade: 'weapons/grenade.glb', rocket_launcher: 'weapons/rocket_launcher.glb',
+  rail_gun: 'weapons/rail_gun.glb', charge_pack: 'weapons/charge_pack.glb', claymore: 'weapons/claymore.glb',
+  landmine: 'weapons/landmine.glb',
+  wall_straight: 'environment/wall_straight.glb', floor: 'environment/floor.glb', barrel: 'environment/barrel.glb',
+  medkit: 'environment/medkit.glb', patches: 'environment/sand_patches.glb',
 };
-const CHARACTER_MODELS = new Set<ModelName>(['player', 'player2', 'zombie']);
+const CHARACTER_MODELS = new Set<ModelName>(['player', 'player2', 'zombie', 'strong_zombie', 'fast_zombie', 'red_demon']);
+const ZOMBIE_MODELS = new Set<ModelName>(['zombie', 'strong_zombie', 'fast_zombie', 'red_demon']);
+const WEAPON_MODELS = new Set<ModelName>([
+  'pistol', 'uzi', 'shotgun', 'baseball_bat', 'grenade', 'rocket_launcher',
+  'rail_gun', 'charge_pack', 'claymore', 'landmine',
+]);
+const WEAPON_ORDER: readonly ModelName[] = [
+  'pistol', 'uzi', 'shotgun', 'baseball_bat', 'grenade',
+  'rocket_launcher', 'rail_gun', 'charge_pack', 'claymore', 'landmine',
+];
+const ZOMBIE_SCALE: Record<RenderZombieKind, number> = {
+  zombie: 1, strong_zombie: 1.18, fast_zombie: 0.92, red_demon: 1.22,
+};
 /** Bake a slimmer silhouette into the geometry so animated limbs never shear, then raise the final height. */
 const CHARACTER_WIDTH_SCALE = 0.95;
 const CHARACTER_HEIGHT = 1.05;
@@ -651,7 +697,7 @@ export class GameRenderer {
   readonly ready: Promise<void>;
 
   private readonly templates = new Map<ModelName, THREE.Object3D>();
-  private readonly characterSources = new Map<'player' | 'player2' | 'zombie', THREE.Object3D>();
+  private readonly characterSources = new Map<ModelName, THREE.Object3D>();
   private readonly controllers: Record<'players' | 'zombies', Map<string | number, CharacterController>> = {
     players: new Map(), zombies: new Map(),
   };
@@ -868,7 +914,7 @@ export class GameRenderer {
           for (const geometry of geometries) geometry.scale(CHARACTER_WIDTH_SCALE, 1, CHARACTER_WIDTH_SCALE);
         }
         const old = this.templates.get(name);
-        if (name === 'player' || name === 'player2' || name === 'zombie') this.characterSources.set(name, gltf.scene);
+        if (CHARACTER_MODELS.has(name)) this.characterSources.set(name, gltf.scene);
         if (name === 'barrel') {
           // A single clean silhouette shell avoids dotted outlines from the drum's stacked parts.
           const shellMaterial = new THREE.MeshBasicMaterial({ color: 0x0a0908, side: THREE.BackSide });
@@ -880,7 +926,7 @@ export class GameRenderer {
         }
         this.templates.set(name, this.normalizeModel(name, gltf.scene));
         const template = this.templates.get(name)!;
-        if (name === 'player' || name === 'player2' || name === 'zombie' || name === 'pistol') {
+        if (CHARACTER_MODELS.has(name) || WEAPON_MODELS.has(name)) {
           // Articulated parts would show outline backfaces as flickering plates
           // when limbs overlap, so characters keep their sculpted dark edges instead.
           template.traverse((child) => {
@@ -905,10 +951,10 @@ export class GameRenderer {
           });
         }
         // Clones share resources with their template, so detach them before disposal.
-        if (name === 'pistol') { this.clearObjects('players'); this.clearObjects('pickups'); }
+        if (WEAPON_MODELS.has(name)) { this.clearObjects('players'); this.clearObjects('pickups'); }
         else this.clearObjects(
           name === 'player' || name === 'player2' ? 'players'
-            : name === 'zombie' ? 'zombies'
+            : ZOMBIE_MODELS.has(name) ? 'zombies'
               : name === 'floor' ? 'floors'
                 : name === 'wall_straight' ? 'walls'
                   : name === 'barrel' ? 'barrels'
@@ -1598,8 +1644,10 @@ export class GameRenderer {
       let object = objects.get(entry.id);
       const characterName = category === 'players'
         ? (entry as RenderPlayer).model ?? (entry.id === 2 ? 'player2' : 'player')
-        : category === 'zombies' ? 'zombie' : undefined;
-      if (object && characterName && object.userData.characterName !== characterName) {
+        : category === 'zombies' ? (entry as RenderZombie).model ?? 'zombie' : undefined;
+      const pickupModel = category === 'pickups' ? (entry as RenderPickup).model ?? 'pistol' : undefined;
+      const modelName = (characterName ?? pickupModel) as ModelName | undefined;
+      if (object && modelName && object.userData.modelName !== modelName) {
         this.groups[category].remove(object);
         this.controllers[category as 'players' | 'zombies'].get(entry.id)?.reset();
         this.controllers[category as 'players' | 'zombies'].delete(entry.id);
@@ -1608,14 +1656,15 @@ export class GameRenderer {
       }
       if (!object) {
         object = new THREE.Group();
-        object.userData.characterName = characterName;
+        object.userData.modelName = modelName;
         let model: THREE.Object3D;
         const source = characterName && this.characterSources.get(characterName);
         let controller: CharacterController | undefined;
         if (source && characterName) {
           try {
             const raw = cloneSkeleton(source);
-            controller = createCharacterController(raw, characterName, CHARACTER_WIDTH_SCALE);
+            const characterId = characterName as 'player' | 'player2' | 'zombie' | 'strong_zombie' | 'fast_zombie' | 'red_demon';
+            controller = createCharacterController(raw, characterId, CHARACTER_WIDTH_SCALE);
             model = this.normalizeModel(characterName, raw);
             this.controllers[category as 'players' | 'zombies'].set(entry.id, controller);
           } catch (error) {
@@ -1623,16 +1672,19 @@ export class GameRenderer {
             model = cloneSkeleton(this.templates.get(characterName)!);
           }
         } else {
-          model = cloneSkeleton(this.templates.get(characterName ?? CATEGORY_MODEL[category])!);
+          model = cloneSkeleton(this.templates.get(modelName ?? CATEGORY_MODEL[category])!);
         }
         if (characterName) model.rotation.y = Math.PI;
         if (category === 'pickups') {
-          object.name = '__render_pistol_pickup';
-          model.position.y = 0.16;
-          const marker = new THREE.Mesh(this.pickupGeometry, this.pickupMaterial);
-          marker.rotation.x = -Math.PI / 2;
-          marker.position.y = 0.025;
-          object.add(marker);
+          const pickup = entry as RenderPickup;
+          object.name = '__render_weapon_pickup';
+          model.position.y = pickup.flat ? 0.02 : 0.16;
+          if (pickup.marker !== false) {
+            const marker = new THREE.Mesh(this.pickupGeometry, this.pickupMaterial);
+            marker.rotation.x = -Math.PI / 2;
+            marker.position.y = 0.025;
+            object.add(marker);
+          }
         }
         object.add(model);
         const shadowScale = CONTACT_SHADOW_SCALE[category];
@@ -1658,15 +1710,19 @@ export class GameRenderer {
           });
         }
         if (category === 'players') {
-          const pistol = cloneSkeleton(this.templates.get('pistol')!);
-          pistol.name = '__render_pistol';
-          if (controller) {
+          const rack = new THREE.Group();
+          rack.name = '__render_weapons';
+          for (const weaponName of WEAPON_ORDER) {
+            const weapon = cloneSkeleton(this.templates.get(weaponName)!);
+            weapon.name = `__render_weapon_${weaponName}`;
             // The mount maps weapon +X to character +Z. The placeholder points -Z.
-            pistol.rotation.y = pistol.rotation.y !== 0 ? 0 : -Math.PI / 2;
-            controller.weaponMount.add(pistol);
-          } else {
-            pistol.position.set(0.28, 0.55, -0.18);
-            object.add(pistol);
+            weapon.rotation.y = weapon.rotation.y !== 0 ? 0 : -Math.PI / 2;
+            rack.add(weapon);
+          }
+          if (controller) controller.weaponMount.add(rack);
+          else {
+            rack.position.set(0.28, 0.55, -0.18);
+            object.add(rack);
           }
         }
         objects.set(entry.id, object);
@@ -1675,8 +1731,18 @@ export class GameRenderer {
       object.position.set(entry.x, 0, entry.z);
       object.rotation.y = entry.rotation ?? 0;
       if (category === 'players') {
-        const pistol = object.getObjectByName('__render_pistol');
-        if (pistol) pistol.visible = (entry as RenderPlayer).pistol !== false;
+        const playerEntry = entry as RenderPlayer;
+        const active = playerEntry.weapon ?? (playerEntry.pistol === false ? 'unarmed' : 'pistol');
+        const rack = object.getObjectByName('__render_weapons');
+        for (const weaponName of WEAPON_ORDER) {
+          const weapon = rack?.getObjectByName(`__render_weapon_${weaponName}`);
+          if (weapon) weapon.visible = active === weaponName;
+        }
+        object.scale.setScalar(1);
+      } else if (category === 'zombies') {
+        const zombieEntry = entry as RenderZombie;
+        const scale = ZOMBIE_SCALE[zombieEntry.model ?? 'zombie'] * (zombieEntry.scale ?? 1);
+        object.scale.setScalar(scale);
       }
     }
     for (const [id, object] of objects) {
@@ -1748,6 +1814,8 @@ export class GameRenderer {
         this.bulletVisuals.set(entry.id, visual);
       }
       visual.group.position.set(entry.x, 0.55, entry.z);
+      const weaponScale = entry.weapon === 'rocket_launcher' ? 2.2 : entry.weapon === 'grenade' ? 1.5 : 1;
+      visual.group.scale.setScalar(weaponScale);
       const vx = entry.vx ?? 1, vz = entry.vz ?? 0;
       const length = Math.hypot(vx, vz) || 1;
       this.bulletDirection.set(vx / length, 0, vz / length);
@@ -1826,9 +1894,9 @@ export class GameRenderer {
       wrapper.add(model);
       return wrapper;
     }
-    if (name === 'pistol') {
-      // The asset points along +X; the placeholder and player facing use -Z.
-      wrapper.scale.setScalar(0.35 / Math.max(size.x, size.y, size.z));
+    if (WEAPON_MODELS.has(name)) {
+      // Assets are authored in metres with the grip at the origin and muzzle +X.
+      // The pickup wrapper points -Z; held clones zero this rotation on the weapon mount.
       wrapper.rotation.y = Math.PI / 2;
     } else if (name === 'barrel' || name === 'medkit') {
       const footprint = name === 'barrel' ? 0.5 : 0.44;
