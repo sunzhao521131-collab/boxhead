@@ -325,7 +325,7 @@ describe('墙体遮挡', () => {
     const game = new Game({ map });
     const p = game.state.players[0];
     p.weapon = 'pistol';
-    p.position = { x: 1.5, y: 1.5 };
+    p.position = { x: 1.2, y: 1.5 };
     game.state.enemies = [enemy(1, 3.5, 1.5)];
     game.update(FIXED_STEP, [{ fire: true }]);
     expect(game.state.bullets).toHaveLength(1);

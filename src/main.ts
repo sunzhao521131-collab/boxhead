@@ -434,7 +434,10 @@ function frame(time: number): void {
       for (const event of game.drainEvents()) {
         if (event.type === 'shot') {
           shots.push(event.playerId);
-          renderer.showMuzzleFlash(event.playerId, event.from, event.direction, event.weapon);
+          // A thrown grenade leaves the hand silently; only guns flash at the muzzle.
+          if (event.weapon !== 'grenade') {
+            renderer.showMuzzleFlash(event.playerId, event.from, event.direction, event.weapon);
+          }
           feedback.playShot();
         }
         if (event.type === 'rail') {

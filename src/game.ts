@@ -126,6 +126,16 @@ const dist = (a: Vec2, b: Vec2): number => Math.hypot(a.x - b.x, a.y - b.y);
 const copy = (p: Vec2): Vec2 => ({ x: p.x, y: p.y });
 const decayInterval = (m: number): number => Math.max(0.25, 3 - 0.025 * (Math.min(m, 100) - 1));
 
+/** Muzzle offset from the player center in tiles: [forward, lateral] toward the gun hand. */
+const MUZZLE_OFFSETS: Partial<Record<WeaponId, readonly [number, number]>> = {
+  pistol: [0.55, 0.26],
+  uzi: [0.68, 0.26],
+  shotgun: [0.91, 0.26],
+  grenade: [0.42, 0.26],
+  rocket_launcher: [0.85, 0.26],
+  rail_gun: [0.97, 0.26],
+};
+
 /** A fixed-step simulation; no browser, renderer, input, or timer dependencies. */
 export class Game {
   readonly state: GameState;
@@ -574,7 +584,38 @@ export class Game {
     const weapon = player.weapon;
     const spec = WEAPON_SPECS[weapon];
     player.fireCooldown = spec.cooldown;
-    const from = { x: player.position.x + direction.x * 0.35, y: player.position.y + direction.y * 0.35 };
+    // Spawn from the held gun's muzzle: forward along the aim plus a sideways
+    // offset toward the positive-X hand, matching the rigged weapon mount.
+    const [muzzleForward, muzzleSide] = MUZZLE_OFFSETS[weapon] ?? [0.5, 0.3];
+    let from = {
+      x: player.position.x + direction.x * muzzleForward + direction.y * muzzleSide,
+      y: player.position.y + direction.y * muzzleForward - direction.x * muzzleSide,
+    };
+    let aimPoint = { x: player.position.x + direction.x * 5, y: player.position.y + direction.y * 5 };
+    // A zombie pressed against the player sits behind a long barrel. Fire from
+    // the body at that enemy so point-blank shots still connect.
+    let closeTarget: Enemy | undefined;
+    let closeDistance = Infinity;
+    for (const enemy of this.state.enemies) {
+      const dx = enemy.position.x - player.position.x, dy = enemy.position.y - player.position.y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > muzzleForward + 0.35 || distance < 1e-6 || distance >= closeDistance) continue;
+      if ((dx * direction.x + dy * direction.y) / distance < 0.35) continue;
+      if (!this.hasLineOfSight(player.position, enemy.position)) continue;
+      closeTarget = enemy;
+      closeDistance = distance;
+    }
+    if (closeTarget) {
+      from = { x: player.position.x + direction.x * 0.3, y: player.position.y + direction.y * 0.3 };
+      aimPoint = copy(closeTarget.position);
+    }
+    // Aim slightly inward so the offset muzzle still shoots through the crosshair;
+    // five tiles is the usual engagement range, and the angle stays under 4 degrees.
+    const aimLength = Math.hypot(aimPoint.x - from.x, aimPoint.y - from.y) || 1;
+    const muzzleDirection = {
+      x: (aimPoint.x - from.x) / aimLength,
+      y: (aimPoint.y - from.y) / aimLength,
+    };
     if (weapon === 'baseball_bat') {
       player.punchAim = copy(direction);
       player.punchWeapon = weapon;
@@ -597,28 +638,30 @@ export class Game {
       return;
     }
     if (weapon === 'rail_gun') {
-      this.fireRail(player, direction, from, spec);
+      this.fireRail(player, muzzleDirection, from, spec);
       return;
     }
-    const to = { x: from.x + direction.x * 0.2, y: from.y + direction.y * 0.2 };
-    this.events.push({ type: 'shot', playerId: player.id, from: copy(from), to: copy(to), direction: copy(direction), weapon });
+    const to = { x: from.x + muzzleDirection.x * 0.2, y: from.y + muzzleDirection.y * 0.2 };
+    this.events.push({ type: 'shot', playerId: player.id, from: copy(from), to: copy(to), direction: copy(muzzleDirection), weapon });
     if (weapon === 'shotgun') {
       for (let i = 0; i < (spec.pellets ?? 1); i++) {
         const spread = ((i / Math.max(1, (spec.pellets ?? 1) - 1)) * 2 - 1) * (spec.spread ?? 0)
           + (this.random() - 0.5) * (spec.spread ?? 0) * 0.35;
-        const pelletDirection = { x: direction.x * Math.cos(spread) - direction.y * Math.sin(spread), y: direction.x * Math.sin(spread) + direction.y * Math.cos(spread) };
+        const pelletDirection = { x: muzzleDirection.x * Math.cos(spread) - muzzleDirection.y * Math.sin(spread), y: muzzleDirection.x * Math.sin(spread) + muzzleDirection.y * Math.cos(spread) };
         this.spawnBullet(player, from, pelletDirection, weapon, spec);
       }
       return;
     }
+    let shotDirection = muzzleDirection;
     if (spec.spread) {
       const spread = (this.random() - 0.5) * 2 * spec.spread;
       const cos = Math.cos(spread), sin = Math.sin(spread);
-      const dx = direction.x * cos - direction.y * sin;
-      const dy = direction.x * sin + direction.y * cos;
-      direction.x = dx; direction.y = dy;
+      shotDirection = {
+        x: muzzleDirection.x * cos - muzzleDirection.y * sin,
+        y: muzzleDirection.x * sin + muzzleDirection.y * cos,
+      };
     }
-    this.spawnBullet(player, from, direction, weapon, spec);
+    this.spawnBullet(player, from, shotDirection, weapon, spec);
   }
 
   private spawnBullet(player: Player, from: Vec2, direction: Vec2, weapon: WeaponId, spec: WeaponSpec): void {

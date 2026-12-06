@@ -228,6 +228,9 @@ const MELEE_LIFETIME = 0.24;
 const TRAIL_POOL = 48;
 const TRAIL_LIFETIME = 0.62;
 
+/** Height of the raised gun hand, matching the rigged shoot pose. */
+const MUZZLE_HEIGHT = 0.67;
+
 /** Muzzle flash shape and tint per weapon, so each gun reads differently at a glance. */
 const MUZZLE_PROFILES: Record<string, {
   length: [number, number]; width: [number, number]; star: number; smoke: number;
@@ -1142,7 +1145,7 @@ export class GameRenderer {
     this.muzzleFlashCursor = (this.muzzleFlashCursor + 1) % this.muzzleFlashes.length;
     const x = from.x - 0.5 + dx * 0.07;
     const z = from.y - 0.5 + dz * 0.07;
-    flash.group.position.set(x, 0.55, z);
+    flash.group.position.set(x, MUZZLE_HEIGHT, z);
     flash.group.rotation.y = Math.atan2(-dz, dx);
     flash.group.visible = true;
     flash.age = 0;
@@ -1760,8 +1763,8 @@ export class GameRenderer {
       pistol: { core: 0xfff3b0, trail: 0xffa632 },
       uzi: { core: 0xfffad0, trail: 0xffbf46 },
       shotgun: { core: 0xffe0a0, trail: 0xff8a2a },
-      rocket_launcher: { core: 0xfff6e0, trail: 0xff7a1f, glow: 0xff9a3a },
-      grenade: { core: 0xc6ff9a, trail: 0x6fce4a, glow: 0x9dff5a },
+      rocket_launcher: { core: 0xfff6e0, trail: 0xffb066 },
+      grenade: { core: 0x9adf6a, trail: 0x6fce4a },
       rail_gun: { core: 0xdcf7ff, trail: 0x6fd4ff },
       baseball_bat: { core: 0xffffff, trail: 0xffffff },
       charge_pack: { core: 0xffd0a0, trail: 0xff6a2a },
@@ -1815,8 +1818,8 @@ export class GameRenderer {
     if (![from.x, from.z, to.x, to.z].every(Number.isFinite)) throw new TypeError('Rail beam points must be finite');
     const effect = this.railEffects[this.railCursor];
     this.railCursor = (this.railCursor + 1) % this.railEffects.length;
-    effect.start.set(from.x, 0.62, from.z);
-    effect.end.set(to.x, 0.55, to.z);
+    effect.start.set(from.x, MUZZLE_HEIGHT, from.z);
+    effect.end.set(to.x, MUZZLE_HEIGHT, to.z);
     const length = effect.start.distanceTo(effect.end);
     if (length < 0.05) return;
     effect.age = 0;
@@ -2400,19 +2403,21 @@ export class GameRenderer {
         visual = { group, core, trail, glow, weapon, trailTimer: 0 };
         this.bulletVisuals.set(entry.id, visual);
       }
-      visual.group.position.set(entry.x, 0.55, entry.z);
-      const weaponScale = weapon === 'rocket_launcher' ? 2.2 : weapon === 'grenade' ? 1.5 : weapon === 'uzi' ? 0.85 : 1;
+      visual.group.position.set(entry.x, MUZZLE_HEIGHT, entry.z);
+      const weaponScale = weapon === 'rocket_launcher' ? 1.8 : weapon === 'grenade' ? 1.4 : weapon === 'uzi' ? 0.85 : 1;
       visual.group.scale.setScalar(weaponScale);
       const vx = entry.vx ?? 1, vz = entry.vz ?? 0;
       const length = Math.hypot(vx, vz) || 1;
       this.bulletDirection.set(vx / length, 0, vz / length);
       visual.trail.quaternion.setFromUnitVectors(this.bulletUp, this.bulletDirection);
       visual.trail.position.copy(this.bulletDirection).multiplyScalar(-0.21);
-      if (deltaSeconds > 0 && (weapon === 'rocket_launcher' || weapon === 'grenade')) {
+      // A thrown grenade is a silent lump; only rockets leave an exhaust trail.
+      visual.trail.visible = weapon !== 'grenade';
+      if (deltaSeconds > 0 && weapon === 'rocket_launcher') {
         visual.trailTimer -= deltaSeconds;
         if (visual.trailTimer <= 0) {
-          this.spawnTrailPuff(entry.x, entry.z, weapon === 'rocket_launcher' ? 0x9c9184 : 0x8f9a7a);
-          visual.trailTimer = weapon === 'rocket_launcher' ? 0.03 : 0.11;
+          this.spawnTrailPuff(entry.x, entry.z, 0x9c9184);
+          visual.trailTimer = 0.03;
         }
       }
       if (visual.glow) {
