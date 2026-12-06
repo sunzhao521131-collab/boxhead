@@ -38,6 +38,17 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   55% { opacity: .6; }
   100% { opacity: 0; }
 }
+/* Full-screen bloom for blasts and the rail gun, layered between canvas and HUD. */
+.screen-flash { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; mix-blend-mode: screen; }
+.screen-flash--explosion { background: radial-gradient(circle at 50% 58%, rgb(255 226 176 / 88%) 0%, rgb(255 140 44 / 42%) 38%, rgb(255 90 20 / 0%) 74%); }
+.screen-flash--rail { background: linear-gradient(180deg, rgb(196 242 255 / 72%) 0%, rgb(96 184 255 / 20%) 46%, rgb(40 120 255 / 0%) 82%); }
+.screen-flash.is-active { animation: screen-flash 340ms ease-out; }
+.screen-flash--rail.is-active { animation-duration: 260ms; }
+@keyframes screen-flash {
+  0% { opacity: 0; }
+  12% { opacity: .92; }
+  100% { opacity: 0; }
+}
 .hud-multiplier { position: absolute; top: 2%; left: 50%; transform: translateX(-50%); width: 8.75%; aspect-ratio: 1; border: max(2px, .3vw) solid #fff; border-radius: 50%; display: grid; place-items: center; font-size: clamp(14px, 3vw, 36px); }
 .hud-score { position: absolute; left: 2%; top: 0.5%; font-family: "Courier New", ui-monospace, monospace; font-weight: 900; font-size: clamp(20px, 4.4vw, 52px); line-height: 1; letter-spacing: .03em; }
 .hud-multiplier-dot { position: absolute; width: 13%; aspect-ratio: 1; border-radius: 50%; background: var(--accent); top: -6%; left: 44%; }

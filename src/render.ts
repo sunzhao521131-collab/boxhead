@@ -38,6 +38,8 @@ export interface RenderPickup extends RenderObject {
   marker?: boolean;
   /** Lay the model nearly flat on the ground for placed explosives. */
   flat?: boolean;
+  /** Pulsing ground beacon for armed explosives. */
+  beacon?: 'armed' | 'arming';
 }
 
 export interface RenderZombie extends RenderCharacter {
@@ -58,6 +60,8 @@ export interface RenderBullet extends RenderObject {
   vz?: number;
   /** Used to size rockets and grenades differently from bullets. */
   weapon?: RenderWeaponId;
+  /** Seconds left on a thrown grenade's fuse, used for the blinking warning glow. */
+  fuse?: number;
 }
 
 export interface RenderState {
@@ -125,6 +129,8 @@ interface ExplosionEffect {
   debrisSpins: THREE.Vector3[];
   glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   glowMaterial: THREE.MeshBasicMaterial;
+  ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  ringMaterial: THREE.MeshBasicMaterial;
   scorch: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   scorchMaterial: THREE.MeshBasicMaterial;
   radius: number;
@@ -136,6 +142,8 @@ interface MuzzleFlashEffect {
   group: THREE.Group;
   flame: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   flameMaterial: THREE.MeshBasicMaterial;
+  glow: THREE.Sprite;
+  glowMaterial: THREE.SpriteMaterial;
   star: THREE.Sprite;
   starMaterial: THREE.SpriteMaterial;
   smoke: THREE.Sprite;
@@ -144,15 +152,93 @@ interface MuzzleFlashEffect {
   active: boolean;
 }
 
+/** A layered rail beam with a white core, cyan haze and two crackling arcs. */
+interface RailEffect {
+  group: THREE.Group;
+  core: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  glow: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  haze: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  boltA: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  boltB: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  flare: THREE.Sprite;
+  flareMaterial: THREE.SpriteMaterial;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  age: number;
+  active: boolean;
+}
+
+/** Sparks, a flash and a dust puff where a projectile lands. */
+interface ImpactEffect {
+  group: THREE.Group;
+  flash: THREE.Sprite;
+  flashMaterial: THREE.SpriteMaterial;
+  sparks: THREE.Sprite[];
+  velocities: THREE.Vector3[];
+  sparkMaterial: THREE.SpriteMaterial;
+  dust: THREE.Sprite;
+  dustMaterial: THREE.SpriteMaterial;
+  age: number;
+  active: boolean;
+}
+
+/** White sweep arc for punches and the baseball bat. */
+interface MeleeArcEffect {
+  group: THREE.Group;
+  arc: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  age: number;
+  active: boolean;
+  baseAngle: number;
+}
+
+/** Exhaust puffs that linger behind rockets and grenades. */
+interface TrailPuff {
+  sprite: THREE.Sprite;
+  material: THREE.SpriteMaterial;
+  velocity: THREE.Vector3;
+  age: number;
+  active: boolean;
+}
+
+interface BulletVisual {
+  group: THREE.Group;
+  core: THREE.Mesh;
+  trail: THREE.Mesh;
+  glow?: THREE.Sprite;
+  weapon?: RenderWeaponId;
+  trailTimer: number;
+}
+
 const TRACER_LIFETIME = 0.12;
 const DEATH_FADE_START = 0.5;
 const DEATH_LIFETIME = 1.15;
 const EXPLOSION_POOL = 10;
-const EXPLOSION_EMBERS = 14;
+const EXPLOSION_EMBERS = 18;
 const EXPLOSION_SMOKE = 7;
-const EXPLOSION_LOBES = 4;
+const EXPLOSION_LOBES = 6;
 const EXPLOSION_DEBRIS = 9;
 const EXPLOSION_LIFETIME = 8;
+const RAIL_POOL = 4;
+const RAIL_LIFETIME = 0.32;
+const IMPACT_POOL = 28;
+const IMPACT_SPARKS = 8;
+const IMPACT_LIFETIME = 0.5;
+const MELEE_POOL = 5;
+const MELEE_LIFETIME = 0.24;
+const TRAIL_POOL = 48;
+const TRAIL_LIFETIME = 0.62;
+
+/** Muzzle flash shape and tint per weapon, so each gun reads differently at a glance. */
+const MUZZLE_PROFILES: Record<string, {
+  length: [number, number]; width: [number, number]; star: number; smoke: number;
+  flameColor: number; starColor: number; shake: number;
+}> = {
+  pistol: { length: [0.7, 0.2], width: [0.34, 0.1], star: 0.44, smoke: 0.45, flameColor: 0xffffff, starColor: 0xfff2cf, shake: 0 },
+  uzi: { length: [0.48, 0.14], width: [0.26, 0.08], star: 0.3, smoke: 0.32, flameColor: 0xfff4d8, starColor: 0xffe9a8, shake: 0 },
+  shotgun: { length: [1.15, 0.25], width: [0.66, 0.14], star: 0.7, smoke: 0.85, flameColor: 0xfff0d0, starColor: 0xffcf80, shake: 0.055 },
+  rocket_launcher: { length: [1.3, 0.3], width: [0.6, 0.12], star: 0.85, smoke: 1, flameColor: 0xffd9a0, starColor: 0xffb347, shake: 0.095 },
+  rail_gun: { length: [0.95, 0.2], width: [0.4, 0.1], star: 0.82, smoke: 0.06, flameColor: 0xd8f4ff, starColor: 0x9fe6ff, shake: 0.06 },
+};
 
 type ModelName =
   | 'player' | 'player2' | 'zombie' | 'strong_zombie' | 'fast_zombie' | 'red_demon'
@@ -738,13 +824,16 @@ export class GameRenderer {
   private readonly deathEffects: DeathEffect[] = [];
   private tracerCursor = 0;
   private readonly bulletGroup = new THREE.Group();
-  private readonly bulletVisuals = new Map<string | number, { group: THREE.Group; core: THREE.Mesh; trail: THREE.Mesh }>();
+  private readonly bulletVisuals = new Map<string | number, BulletVisual>();
   private readonly bulletCoreGeometry = new THREE.SphereGeometry(0.05, 8, 6);
   private readonly bulletCoreMaterial = new THREE.MeshBasicMaterial({ color: 0xfff3b0, depthWrite: false });
   private readonly bulletTrailGeometry = new THREE.CylinderGeometry(0.02, 0.02, 0.42, 6);
   private readonly bulletTrailMaterial = new THREE.MeshBasicMaterial({
     color: 0xffa632, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending,
   });
+  private readonly bulletStyleMaterials = new Map<RenderWeaponId, {
+    core: THREE.MeshBasicMaterial; trail: THREE.MeshBasicMaterial; glow?: THREE.SpriteMaterial;
+  }>();
   private readonly bulletUp = new THREE.Vector3(0, 1, 0);
   private readonly bulletDirection = new THREE.Vector3();
   private readonly muzzleFlashGroup = new THREE.Group();
@@ -762,6 +851,25 @@ export class GameRenderer {
   private readonly explosionDebrisMaterial = new THREE.MeshStandardMaterial({ color: 0x9c7a58, roughness: 0.82, metalness: 0.2 });
   private readonly explosionEffects: ExplosionEffect[] = [];
   private explosionCursor = 0;
+  private readonly explosionRingGeometry = new THREE.RingGeometry(0.76, 0.82, 44);
+  private readonly explosiveRingGeometry = new THREE.RingGeometry(0.3, 0.46, 28);
+  private readonly railGroup = new THREE.Group();
+  private readonly railCoreGeometry = new THREE.CylinderGeometry(0.038, 0.038, 1, 8);
+  private readonly railGlowGeometry = new THREE.CylinderGeometry(0.14, 0.14, 1, 10);
+  private readonly railHazeGeometry = new THREE.CylinderGeometry(0.32, 0.32, 1, 12);
+  private readonly railEffects: RailEffect[] = [];
+  private railCursor = 0;
+  private readonly impactGroup = new THREE.Group();
+  private readonly impactEffects: ImpactEffect[] = [];
+  private impactCursor = 0;
+  private readonly meleeGroup = new THREE.Group();
+  private readonly meleeArcGeometry = new THREE.RingGeometry(0.55, 0.92, 26, 1, -0.65, 1.3);
+  private readonly meleeEffects: MeleeArcEffect[] = [];
+  private meleeCursor = 0;
+  private readonly trailGroup = new THREE.Group();
+  private readonly trailPuffs: TrailPuff[] = [];
+  private trailCursor = 0;
+  private effectClock = 0;
   private shakeTime = 0;
   private shakeDuration = 0;
   private shakeStrength = 0;
@@ -844,6 +952,7 @@ export class GameRenderer {
     this.muzzleFlashTexture = createMuzzleFlashTexture();
     this.muzzleFlameTexture = createMuzzleFlameTexture();
     this.smokeTexture = createSmokeTexture();
+    this.explosionTexture = createExplosionTexture();
     disableOutline(this.bulletCoreMaterial);
     disableOutline(this.bulletTrailMaterial);
     this.bulletGroup.name = 'boxhead_bullets';
@@ -864,21 +973,36 @@ export class GameRenderer {
       disableOutline(starMaterial);
       const star = new THREE.Sprite(starMaterial);
       star.renderOrder = 33;
+      const glowMaterial = new THREE.SpriteMaterial({
+        map: this.explosionTexture, color: 0xffd9a0, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      disableOutline(glowMaterial);
+      const glow = new THREE.Sprite(glowMaterial);
+      glow.renderOrder = 32;
       const smokeMaterial = new THREE.SpriteMaterial({
         map: this.smokeTexture, color: 0x8f8377, transparent: true, opacity: 0, depthWrite: false,
       });
       disableOutline(smokeMaterial);
       const smoke = new THREE.Sprite(smokeMaterial);
       smoke.renderOrder = 31;
-      group.add(flame, star, smoke);
+      group.add(flame, glow, star, smoke);
       group.visible = false;
       this.muzzleFlashGroup.add(group);
-      this.muzzleFlashes.push({ group, flame, flameMaterial, star, starMaterial, smoke, smokeMaterial, age: 0, active: false });
+      this.muzzleFlashes.push({ group, flame, flameMaterial, glow, glowMaterial, star, starMaterial, smoke, smokeMaterial, age: 0, active: false });
     }
     this.explosionTexture = createExplosionTexture();
     this.scorchTexture = createScorchTexture();
     this.explosionGroup.name = 'boxhead_explosions';
     this.createExplosionPool();
+    this.railGroup.name = 'boxhead_rail_beams';
+    this.createRailPool();
+    this.impactGroup.name = 'boxhead_bullet_impacts';
+    this.createImpactPool();
+    this.meleeGroup.name = 'boxhead_melee_arcs';
+    this.createMeleePool();
+    this.trailGroup.name = 'boxhead_projectile_trails';
+    this.createTrailPool();
     this.deathGroup.name = 'boxhead_zombie_deaths';
     this.tracerGroup.name = 'boxhead_bullet_tracers';
     this.scene.add(
@@ -886,7 +1010,8 @@ export class GameRenderer {
       this.groups.floors, this.groups.patches, this.bloodGroup, this.boundaryGroup,
       this.groups.walls, this.groups.barrels, this.groups.pickups, this.groups.medkits,
       this.groups.players, this.groups.zombies, this.deathGroup,
-      this.bulletGroup, this.muzzleFlashGroup, this.explosionGroup, this.tracerGroup,
+      this.bulletGroup, this.trailGroup, this.muzzleFlashGroup, this.explosionGroup,
+      this.impactGroup, this.railGroup, this.meleeGroup, this.tracerGroup,
     );
     this.createTracerPool();
     for (const name of MODEL_NAMES) this.templates.set(name, this.makePlaceholder(name));
@@ -976,7 +1101,7 @@ export class GameRenderer {
     this.sync(state);
     this.updateCombatEffects(deltaSeconds);
     this.updateCameraShake(deltaSeconds);
-    this.syncBullets(state.bullets ?? []);
+    this.syncBullets(state.bullets ?? [], deltaSeconds);
     for (const category of ['players', 'zombies'] as const) {
       const entries = state[category];
       for (const entry of entries) {
@@ -1002,8 +1127,14 @@ export class GameRenderer {
   }
 
   /** Flash a directional muzzle flame, a small star burst, smoke and a brief warm light. */
-  showMuzzleFlash(_playerId: string | number, from: { x: number; y: number }, direction: { x: number; y: number }): void {
+  showMuzzleFlash(
+    _playerId: string | number,
+    from: { x: number; y: number },
+    direction: { x: number; y: number },
+    weapon: RenderWeaponId = 'pistol',
+  ): void {
     if (this.disposed || !this.muzzleFlashes.length) return;
+    const profile = MUZZLE_PROFILES[weapon] ?? MUZZLE_PROFILES.pistol;
     const length = Math.hypot(direction.x, direction.y);
     const dx = length > 1e-6 ? direction.x / length : 1;
     const dz = length > 1e-6 ? direction.y / length : 0;
@@ -1016,16 +1147,23 @@ export class GameRenderer {
     flash.group.visible = true;
     flash.age = 0;
     flash.active = true;
-    const flameLength = 0.70 + Math.random() * 0.2;
-    flash.flame.scale.set(flameLength, 1, 0.34 + Math.random() * 0.1);
+    const flameLength = profile.length[0] + Math.random() * profile.length[1];
+    flash.flame.scale.set(flameLength, 1, profile.width[0] + Math.random() * profile.width[1]);
     flash.flame.position.set(flameLength * 0.5, 0, 0);
+    flash.flameMaterial.color.setHex(profile.flameColor);
     flash.flameMaterial.opacity = 1;
     flash.star.position.set(0.03, 0.03, 0);
-    flash.star.scale.set(0.34, 0.34, 1);
+    flash.star.scale.set(profile.star, profile.star, 1);
+    flash.starMaterial.color.setHex(profile.starColor);
     flash.starMaterial.opacity = 1;
+    flash.glow.position.set(0.02, 0.02, 0);
+    flash.glow.scale.setScalar(profile.star * 1.5);
+    flash.glowMaterial.color.setHex(profile.flameColor);
+    flash.glowMaterial.opacity = 0.9;
     flash.smoke.position.set(0.1, 0.03, 0);
     flash.smoke.scale.set(0.18, 0.18, 1);
-    flash.smokeMaterial.opacity = 0.45;
+    flash.smokeMaterial.opacity = profile.smoke;
+    if (profile.shake > 0) this.addShake(profile.shake, 0.16);
   }
 
   /** Blow up a drum: layered fireball, flying metal debris, ground glow, shockwave dust, smoke and a scorch mark. */
@@ -1041,8 +1179,8 @@ export class GameRenderer {
     effect.group.visible = true;
     effect.group.position.set(position.x, 0, position.z);
     effect.flash.position.set(0, 0.7, 0);
-    effect.flash.scale.setScalar(r * 1.0);
-    effect.flashMaterial.opacity = 0.55;
+    effect.flash.scale.setScalar(r * 1.15);
+    effect.flashMaterial.opacity = 0.8;
     effect.flashMaterial.rotation = Math.random() * Math.PI * 2;
     effect.core.position.set(0, 0.6, 0);
     effect.core.scale.setScalar(r * 0.45);
@@ -1061,11 +1199,14 @@ export class GameRenderer {
     effect.glow.position.set(0, 0.02, 0);
     effect.glow.scale.setScalar(r * 2.1);
     effect.glowMaterial.opacity = 0.16;
+    effect.ring.position.set(0, 0.03, 0);
+    effect.ring.scale.setScalar(r * 0.5);
+    effect.ringMaterial.opacity = 0.55;
     effect.scorch.position.set(0, 0.008, 0);
     effect.scorch.scale.setScalar(r * 1.45);
     effect.scorch.rotation.z = Math.random() * Math.PI * 2;
-    effect.scorchMaterial.opacity = 0.82;
-    effect.smokeMaterial.opacity = 0.5;
+    effect.scorchMaterial.opacity = 0.62;
+    effect.smokeMaterial.opacity = 0.3;
     for (let i = 0; i < effect.embers.length; i++) {
       const angle = (i / effect.embers.length) * Math.PI * 2 + Math.random() * 0.7;
       const spread = r * (0.12 + Math.random() * 0.3);
@@ -1105,9 +1246,9 @@ export class GameRenderer {
       effect.debrisSpins[i].set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
     }
     // A short, tight camera kick sells the blast without disorienting the player.
-    this.shakeDuration = 0.34;
-    this.shakeTime = 0.34;
-    this.shakeStrength = Math.min(0.3, 0.1 + r * 0.05);
+    this.shakeDuration = 0.42;
+    this.shakeTime = 0.42;
+    this.shakeStrength = Math.min(0.52, 0.16 + r * 0.07);
     this.shakePhase = Math.random() * Math.PI * 2;
   }
 
@@ -1218,6 +1359,22 @@ export class GameRenderer {
       effect.active = false;
       effect.group.visible = false;
     }
+    for (const effect of this.railEffects) {
+      effect.active = false;
+      effect.group.visible = false;
+    }
+    for (const effect of this.impactEffects) {
+      effect.active = false;
+      effect.group.visible = false;
+    }
+    for (const effect of this.meleeEffects) {
+      effect.active = false;
+      effect.group.visible = false;
+    }
+    for (const puff of this.trailPuffs) {
+      puff.active = false;
+      puff.sprite.visible = false;
+    }
   }
 
   /** Recalculate the camera and canvas after the container or map changes size. */
@@ -1293,6 +1450,7 @@ export class GameRenderer {
     this.muzzleFlameGeometry.dispose();
     for (const flash of this.muzzleFlashes) {
       flash.flameMaterial.dispose();
+      flash.glowMaterial.dispose();
       flash.starMaterial.dispose();
       flash.smokeMaterial.dispose();
     }
@@ -1309,8 +1467,38 @@ export class GameRenderer {
       effect.emberMaterial.dispose();
       effect.smokeMaterial.dispose();
       effect.glowMaterial.dispose();
+      effect.ringMaterial.dispose();
       effect.scorchMaterial.dispose();
     }
+    this.explosionRingGeometry.dispose();
+    this.explosiveRingGeometry.dispose();
+    this.railCoreGeometry.dispose();
+    this.railGlowGeometry.dispose();
+    this.railHazeGeometry.dispose();
+    for (const effect of this.railEffects) {
+      effect.core.material.dispose();
+      effect.glow.material.dispose();
+      effect.haze.material.dispose();
+      effect.boltA.geometry.dispose();
+      effect.boltA.material.dispose();
+      effect.boltB.geometry.dispose();
+      effect.boltB.material.dispose();
+      effect.flareMaterial.dispose();
+    }
+    for (const effect of this.impactEffects) {
+      effect.flashMaterial.dispose();
+      effect.sparkMaterial.dispose();
+      effect.dustMaterial.dispose();
+    }
+    this.meleeArcGeometry.dispose();
+    for (const effect of this.meleeEffects) effect.arc.material.dispose();
+    for (const puff of this.trailPuffs) puff.material.dispose();
+    for (const style of this.bulletStyleMaterials.values()) {
+      style.core.dispose();
+      style.trail.dispose();
+      style.glow?.dispose();
+    }
+    this.bulletStyleMaterials.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.lastState = undefined;
@@ -1381,7 +1569,7 @@ export class GameRenderer {
         emberVelocities.push(new THREE.Vector3());
       }
       const smokeMaterial = new THREE.SpriteMaterial({
-        map: this.smokeTexture, color: 0x8a7663, transparent: true, opacity: 0, depthWrite: false,
+        map: this.smokeTexture, color: 0xa2937f, transparent: true, opacity: 0, depthWrite: false,
       });
       disableOutline(smokeMaterial);
       const smoke: THREE.Sprite[] = [];
@@ -1411,6 +1599,15 @@ export class GameRenderer {
       glow.rotation.x = -Math.PI / 2;
       glow.position.y = 0.02;
       glow.renderOrder = 4;
+      // Expanding ground ring reads as the pressure wave racing outward.
+      const ringMaterial = new THREE.MeshBasicMaterial({
+        color: 0xffb066, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      disableOutline(ringMaterial);
+      const ring = new THREE.Mesh(this.explosionRingGeometry, ringMaterial);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      ring.renderOrder = 5;
       const scorchMaterial = new THREE.MeshBasicMaterial({
         map: this.scorchTexture, transparent: true, opacity: 0, depthWrite: false,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
@@ -1419,21 +1616,303 @@ export class GameRenderer {
       const scorch = new THREE.Mesh(this.explosionScorchGeometry, scorchMaterial);
       scorch.rotation.x = -Math.PI / 2;
       scorch.renderOrder = 3;
-      group.add(scorch, glow, ...smoke, ...debris, ...lobes, ...embers, core, flash);
+      group.add(scorch, glow, ring, ...smoke, ...debris, ...lobes, ...embers, core, flash);
       group.visible = false;
       this.explosionGroup.add(group);
       this.explosionEffects.push({
         group, flash, flashMaterial, core, coreMaterial, lobes, lobeVelocities, lobeMaterial,
         embers, emberVelocities, emberMaterial, smoke, smokeDrift, smokeMaterial,
         debris, debrisVelocities, debrisSpins, glow, glowMaterial,
+        ring, ringMaterial,
         scorch, scorchMaterial,
         radius: 2.2, age: 0, active: false,
       });
     }
   }
 
+  private createRailPool(): void {
+    for (let i = 0; i < RAIL_POOL; i++) {
+      const group = new THREE.Group();
+      const coreMaterial = new THREE.MeshBasicMaterial({
+        color: 0xf4feff, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const glowMaterial = new THREE.MeshBasicMaterial({
+        color: 0x2fb7ff, transparent: true, opacity: 0, depthWrite: false,
+      });
+      const hazeMaterial = new THREE.MeshBasicMaterial({
+        color: 0x1a63ff, transparent: true, opacity: 0, depthWrite: false,
+      });
+      disableOutline(coreMaterial);
+      disableOutline(glowMaterial);
+      disableOutline(hazeMaterial);
+      const core = new THREE.Mesh(this.railCoreGeometry, coreMaterial);
+      const glow = new THREE.Mesh(this.railGlowGeometry, glowMaterial);
+      const haze = new THREE.Mesh(this.railHazeGeometry, hazeMaterial);
+      core.renderOrder = 36;
+      glow.renderOrder = 35;
+      haze.renderOrder = 34;
+      const makeBolt = (color: number): THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial> => {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 3), 3));
+        const material = new THREE.LineBasicMaterial({
+          color, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        disableOutline(material);
+        const line = new THREE.Line(geometry, material);
+        line.renderOrder = 37;
+        return line;
+      };
+      const boltA = makeBolt(0xe8fbff);
+      const boltB = makeBolt(0x7fdcff);
+      const flareMaterial = new THREE.SpriteMaterial({
+        map: this.muzzleFlashTexture, color: 0x9fe8ff, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      disableOutline(flareMaterial);
+      const flare = new THREE.Sprite(flareMaterial);
+      flare.renderOrder = 38;
+      group.add(haze, glow, core, boltA, boltB, flare);
+      group.visible = false;
+      this.railGroup.add(group);
+      this.railEffects.push({
+        group, core, glow, haze, boltA, boltB, flare, flareMaterial,
+        start: new THREE.Vector3(), end: new THREE.Vector3(), age: 0, active: false,
+      });
+    }
+  }
+
+  private createImpactPool(): void {
+    for (let i = 0; i < IMPACT_POOL; i++) {
+      const group = new THREE.Group();
+      const flashMaterial = new THREE.SpriteMaterial({
+        map: this.muzzleFlashTexture, color: 0xffd9a0, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      disableOutline(flashMaterial);
+      const flash = new THREE.Sprite(flashMaterial);
+      flash.renderOrder = 47;
+      const sparkMaterial = new THREE.SpriteMaterial({
+        map: this.muzzleFlashTexture, color: 0xffcf7a, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      disableOutline(sparkMaterial);
+      const sparks: THREE.Sprite[] = [];
+      const velocities: THREE.Vector3[] = [];
+      for (let j = 0; j < IMPACT_SPARKS; j++) {
+        const spark = new THREE.Sprite(sparkMaterial);
+        spark.renderOrder = 46;
+        sparks.push(spark);
+        velocities.push(new THREE.Vector3());
+      }
+      const dustMaterial = new THREE.SpriteMaterial({
+        map: this.smokeTexture, color: 0xc9b48c, transparent: true, opacity: 0, depthWrite: false,
+      });
+      disableOutline(dustMaterial);
+      const dust = new THREE.Sprite(dustMaterial);
+      dust.renderOrder = 39;
+      group.add(dust, ...sparks, flash);
+      group.visible = false;
+      this.impactGroup.add(group);
+      this.impactEffects.push({
+        group, flash, flashMaterial, sparks, velocities, sparkMaterial, dust, dustMaterial,
+        age: 0, active: false,
+      });
+    }
+  }
+
+  private createMeleePool(): void {
+    for (let i = 0; i < MELEE_POOL; i++) {
+      const group = new THREE.Group();
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xfff6de, transparent: true, opacity: 0, depthWrite: false,
+        blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      });
+      disableOutline(material);
+      const arc = new THREE.Mesh(this.meleeArcGeometry, material);
+      arc.rotation.x = -Math.PI / 2;
+      arc.position.y = 0.5;
+      arc.renderOrder = 33;
+      group.add(arc);
+      group.visible = false;
+      this.meleeGroup.add(group);
+      this.meleeEffects.push({ group, arc, age: 0, active: false, baseAngle: 0 });
+    }
+  }
+
+  private createTrailPool(): void {
+    for (let i = 0; i < TRAIL_POOL; i++) {
+      const material = new THREE.SpriteMaterial({
+        map: this.smokeTexture, color: 0xd8cbb8, transparent: true, opacity: 0, depthWrite: false,
+      });
+      disableOutline(material);
+      const sprite = new THREE.Sprite(material);
+      sprite.renderOrder = 39;
+      sprite.visible = false;
+      this.trailGroup.add(sprite);
+      this.trailPuffs.push({ sprite, material, velocity: new THREE.Vector3(), age: 0, active: false });
+    }
+  }
+
+  private bulletStyle(weapon: RenderWeaponId): { core: THREE.MeshBasicMaterial; trail: THREE.MeshBasicMaterial; glow?: THREE.SpriteMaterial } {
+    const cached = this.bulletStyleMaterials.get(weapon);
+    if (cached) return cached;
+    const palette: Record<string, { core: number; trail: number; glow?: number }> = {
+      pistol: { core: 0xfff3b0, trail: 0xffa632 },
+      uzi: { core: 0xfffad0, trail: 0xffbf46 },
+      shotgun: { core: 0xffe0a0, trail: 0xff8a2a },
+      rocket_launcher: { core: 0xfff6e0, trail: 0xff7a1f, glow: 0xff9a3a },
+      grenade: { core: 0xc6ff9a, trail: 0x6fce4a, glow: 0x9dff5a },
+      rail_gun: { core: 0xdcf7ff, trail: 0x6fd4ff },
+      baseball_bat: { core: 0xffffff, trail: 0xffffff },
+      charge_pack: { core: 0xffd0a0, trail: 0xff6a2a },
+      claymore: { core: 0xffd0a0, trail: 0xff6a2a },
+      landmine: { core: 0xffd0a0, trail: 0xff6a2a },
+    };
+    const colors = palette[weapon] ?? palette.pistol;
+    const core = new THREE.MeshBasicMaterial({ color: colors.core, depthWrite: false });
+    const trail = new THREE.MeshBasicMaterial({
+      color: colors.trail, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    disableOutline(core);
+    disableOutline(trail);
+    let glow: THREE.SpriteMaterial | undefined;
+    if (colors.glow !== undefined) {
+      glow = new THREE.SpriteMaterial({
+        map: this.explosionTexture, color: colors.glow, transparent: true, opacity: 0.7,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      });
+      disableOutline(glow);
+    }
+    const style = { core, trail, glow };
+    this.bulletStyleMaterials.set(weapon, style);
+    return style;
+  }
+
+  private spawnTrailPuff(x: number, z: number, color: number): void {
+    if (!this.trailPuffs.length) return;
+    const puff = this.trailPuffs[this.trailCursor];
+    this.trailCursor = (this.trailCursor + 1) % this.trailPuffs.length;
+    puff.active = true;
+    puff.age = 0;
+    puff.sprite.visible = true;
+    puff.sprite.position.set(x + (Math.random() - 0.5) * 0.08, 0.5 + (Math.random() - 0.5) * 0.08, z + (Math.random() - 0.5) * 0.08);
+    puff.sprite.scale.setScalar(0.14 + Math.random() * 0.07);
+    puff.material.color.setHex(color);
+    puff.material.opacity = 0.42;
+    puff.velocity.set((Math.random() - 0.5) * 0.3, 0.25 + Math.random() * 0.25, (Math.random() - 0.5) * 0.3);
+  }
+
+  private addShake(strength: number, duration: number): void {
+    this.shakeStrength = Math.max(this.shakeStrength, strength);
+    this.shakeDuration = Math.max(this.shakeDuration, duration);
+    this.shakeTime = Math.max(this.shakeTime, duration);
+    this.shakePhase = Math.random() * Math.PI * 2;
+  }
+
+  /** Fire a layered rail beam with crackling arcs and an impact flare at the far end. */
+  showRailBeam(from: { x: number; z: number }, to: { x: number; z: number }): void {
+    if (this.disposed || !this.railEffects.length) return;
+    if (![from.x, from.z, to.x, to.z].every(Number.isFinite)) throw new TypeError('Rail beam points must be finite');
+    const effect = this.railEffects[this.railCursor];
+    this.railCursor = (this.railCursor + 1) % this.railEffects.length;
+    effect.start.set(from.x, 0.62, from.z);
+    effect.end.set(to.x, 0.55, to.z);
+    const length = effect.start.distanceTo(effect.end);
+    if (length < 0.05) return;
+    effect.age = 0;
+    effect.active = true;
+    effect.group.visible = true;
+    const mid = effect.start.clone().add(effect.end).multiplyScalar(0.5);
+    const direction = effect.end.clone().sub(effect.start).normalize();
+    for (const mesh of [effect.core, effect.glow, effect.haze]) {
+      mesh.position.copy(mid);
+      mesh.quaternion.setFromUnitVectors(this.tracerAxis, direction);
+      mesh.scale.set(1, length, 1);
+    }
+    effect.core.material.opacity = 1;
+    effect.glow.material.opacity = 0.72;
+    effect.haze.material.opacity = 0.34;
+    effect.boltA.material.opacity = 0.95;
+    effect.boltB.material.opacity = 0.8;
+    effect.flare.position.copy(effect.end);
+    effect.flare.scale.setScalar(1.3);
+    effect.flareMaterial.opacity = 1;
+    this.updateRailBolts(effect, 0.22);
+    this.addShake(0.1, 0.22);
+  }
+
+  private updateRailBolts(effect: RailEffect, jitter: number): void {
+    for (const [index, bolt] of [effect.boltA, effect.boltB].entries()) {
+      const attribute = bolt.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const count = attribute.count;
+      const spread = jitter * (index === 0 ? 1 : 0.65);
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        const wobble = i === 0 || i === count - 1 ? 0 : spread;
+        attribute.setXYZ(
+          i,
+          effect.start.x + (effect.end.x - effect.start.x) * t + (Math.random() - 0.5) * wobble,
+          effect.start.y + (effect.end.y - effect.start.y) * t + (Math.random() - 0.5) * wobble,
+          effect.start.z + (effect.end.z - effect.start.z) * t + (Math.random() - 0.5) * wobble,
+        );
+      }
+      attribute.needsUpdate = true;
+    }
+  }
+
+  /** Burst of sparks plus a dust puff where a projectile lands. */
+  showImpact(position: { x: number; z: number }, kind: 'enemy' | 'wall' = 'wall'): void {
+    if (this.disposed || !this.impactEffects.length) return;
+    if (![position.x, position.z].every(Number.isFinite)) throw new TypeError('Impact position must be finite');
+    const effect = this.impactEffects[this.impactCursor];
+    this.impactCursor = (this.impactCursor + 1) % this.impactEffects.length;
+    const enemy = kind === 'enemy';
+    effect.age = 0;
+    effect.active = true;
+    effect.group.visible = true;
+    effect.group.position.set(position.x, 0, position.z);
+    effect.flash.position.set(0, 0.5, 0);
+    effect.flash.scale.setScalar(enemy ? 0.66 : 0.48);
+    effect.flashMaterial.color.setHex(enemy ? 0xffb070 : 0xfff0c0);
+    effect.flashMaterial.opacity = 1;
+    effect.sparkMaterial.color.setHex(enemy ? 0xff8a44 : 0xffdd92);
+    effect.sparkMaterial.opacity = 1;
+    for (let i = 0; i < effect.sparks.length; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = (enemy ? 2.6 : 2.1) + Math.random() * 3;
+      effect.sparks[i].position.set(0, 0.5, 0);
+      effect.sparks[i].scale.setScalar(0.13 + Math.random() * 0.1);
+      effect.velocities[i].set(
+        Math.cos(angle) * speed,
+        1.4 + Math.random() * 2.8,
+        Math.sin(angle) * speed,
+      );
+    }
+    effect.dust.position.set(0, 0.16, 0);
+    effect.dust.scale.setScalar(enemy ? 0.42 : 0.34);
+    effect.dustMaterial.color.setHex(enemy ? 0x7a2a1a : 0xc9b48c);
+    effect.dustMaterial.opacity = 0.45;
+  }
+
+  /** White sweep arc shown for punches and bat swings. */
+  showMeleeArc(position: { x: number; z: number }, facing: { x: number; y: number }): void {
+    if (this.disposed || !this.meleeEffects.length) return;
+    if (![position.x, position.z, facing.x, facing.y].every(Number.isFinite)) throw new TypeError('Melee arc values must be finite');
+    const effect = this.meleeEffects[this.meleeCursor];
+    this.meleeCursor = (this.meleeCursor + 1) % this.meleeEffects.length;
+    effect.age = 0;
+    effect.active = true;
+    effect.group.visible = true;
+    effect.group.position.set(position.x, 0, position.z);
+    effect.baseAngle = Math.atan2(facing.y, facing.x);
+    effect.group.rotation.y = effect.baseAngle - 0.55;
+    effect.arc.scale.setScalar(0.86);
+    effect.arc.material.opacity = 0.9;
+  }
+
   private updateCombatEffects(deltaSeconds: number): void {
     if (deltaSeconds <= 0) return;
+    this.effectClock += deltaSeconds;
     for (const tracer of this.tracerEffects) {
       if (!tracer.active) continue;
       tracer.age += deltaSeconds;
@@ -1471,6 +1950,9 @@ export class GameRenderer {
       const starT = Math.min(flash.age / 0.1, 1);
       flash.starMaterial.opacity = 1 - starT;
       flash.star.scale.setScalar(0.34 + starT * 0.2);
+      const glowT = Math.min(flash.age / 0.14, 1);
+      flash.glowMaterial.opacity = 0.9 * (1 - glowT);
+      flash.glow.scale.multiplyScalar(1 + 1.5 * deltaSeconds);
       const smokeT = Math.min(flash.age / 0.5, 1);
       flash.smokeMaterial.opacity = 0.45 * (1 - smokeT);
       flash.smoke.position.x += 0.6 * deltaSeconds;
@@ -1481,17 +1963,92 @@ export class GameRenderer {
         flash.group.visible = false;
       }
     }
+    for (const effect of this.railEffects) {
+      if (!effect.active) continue;
+      effect.age += deltaSeconds;
+      const t = Math.min(effect.age / RAIL_LIFETIME, 1);
+      const fade = (1 - t) ** 1.4;
+      effect.core.material.opacity = fade;
+      effect.glow.material.opacity = 0.72 * fade;
+      effect.haze.material.opacity = 0.34 * fade * (1 - t);
+      effect.boltA.material.opacity = 0.95 * fade;
+      effect.boltB.material.opacity = 0.8 * fade;
+      effect.core.scale.x = effect.core.scale.z = 1 + t * 0.9;
+      effect.glow.scale.x = effect.glow.scale.z = 1 + t * 1.6;
+      effect.flare.scale.setScalar(1.3 + t * 1.5);
+      effect.flareMaterial.opacity = fade;
+      this.updateRailBolts(effect, 0.24 * (1 - t));
+      if (t >= 1) {
+        effect.active = false;
+        effect.group.visible = false;
+      }
+    }
+    for (const effect of this.impactEffects) {
+      if (!effect.active) continue;
+      effect.age += deltaSeconds;
+      const t = Math.min(effect.age / IMPACT_LIFETIME, 1);
+      effect.flashMaterial.opacity = Math.max(0, 0.95 - t * 2.2);
+      effect.flash.scale.multiplyScalar(1 + 2.4 * deltaSeconds);
+      effect.sparkMaterial.opacity = (1 - t) ** 1.2;
+      for (let i = 0; i < effect.sparks.length; i++) {
+        const spark = effect.sparks[i], velocity = effect.velocities[i];
+        spark.position.addScaledVector(velocity, deltaSeconds);
+        velocity.y -= 9 * deltaSeconds;
+        spark.scale.multiplyScalar(Math.max(0.2, 1 - 1.8 * deltaSeconds));
+      }
+      effect.dust.scale.multiplyScalar(1 + 1.8 * deltaSeconds);
+      effect.dust.position.y += 0.35 * deltaSeconds;
+      effect.dustMaterial.opacity = 0.45 * (1 - t);
+      if (t >= 1) {
+        effect.active = false;
+        effect.group.visible = false;
+      }
+    }
+    for (const effect of this.meleeEffects) {
+      if (!effect.active) continue;
+      effect.age += deltaSeconds;
+      const t = Math.min(effect.age / MELEE_LIFETIME, 1);
+      const eased = 1 - (1 - t) ** 2;
+      effect.group.rotation.y = effect.baseAngle - 0.55 + 1.1 * eased;
+      effect.arc.scale.setScalar(0.86 + 0.4 * eased);
+      effect.arc.material.opacity = 0.9 * (1 - t) ** 0.8;
+      if (t >= 1) {
+        effect.active = false;
+        effect.group.visible = false;
+      }
+    }
+    for (const puff of this.trailPuffs) {
+      if (!puff.active) continue;
+      puff.age += deltaSeconds;
+      const t = Math.min(puff.age / TRAIL_LIFETIME, 1);
+      puff.sprite.position.addScaledVector(puff.velocity, deltaSeconds);
+      puff.sprite.scale.multiplyScalar(1 + 1.7 * deltaSeconds);
+      puff.material.opacity = 0.42 * (1 - t) ** 1.6;
+      if (t >= 1) {
+        puff.active = false;
+        puff.sprite.visible = false;
+      }
+    }
+    // Armed explosives pulse a warning ring so planted traps stay readable.
+    const pulse = 0.5 + 0.5 * Math.sin(this.effectClock * 7);
+    for (const object of this.objects.pickups.values()) {
+      const beacon = object.userData.beacon as THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | undefined;
+      if (!beacon) continue;
+      beacon.scale.setScalar(0.92 + pulse * 0.24);
+      beacon.rotation.z = this.effectClock * 1.6;
+      beacon.material.opacity = 0.3 + pulse * 0.5;
+    }
     for (const effect of this.explosionEffects) {
       if (!effect.active) continue;
       effect.age += deltaSeconds;
       const t = effect.age;
       const r = effect.radius;
-      const flashT = Math.min(t / 0.08, 1);
-      effect.flashMaterial.opacity = 0.55 * (1 - flashT);
-      effect.flash.scale.setScalar(r * (1.0 + flashT * 0.6));
+      const flashT = Math.min(t / 0.1, 1);
+      effect.flashMaterial.opacity = 0.8 * (1 - flashT) ** 1.2;
+      effect.flash.scale.setScalar(r * (1.15 + flashT * 0.8));
       const coreT = Math.min(t / 0.55, 1);
       const fireFade = (1 - coreT) ** 1.5;
-      effect.coreMaterial.opacity = 0.78 * fireFade;
+      effect.coreMaterial.opacity = 0.95 * fireFade;
       effect.core.position.y = 0.6 + coreT * 0.55;
       effect.core.scale.setScalar(r * (0.5 + coreT * 1.15));
       effect.coreMaterial.rotation += deltaSeconds * 0.4;
@@ -1515,7 +2072,7 @@ export class GameRenderer {
       // Smoke billows in just after the ignition flash and lingers over the wreck.
       const smokeT = Math.min(t / 2.4, 1);
       const smokeRamp = Math.min(Math.max((t - 0.1) / 0.4, 0), 1);
-      effect.smokeMaterial.opacity = 0.3 * smokeRamp * (1 - smokeT);
+      effect.smokeMaterial.opacity = 0.22 * smokeRamp * (1 - smokeT);
       for (let i = 0; i < effect.smoke.length; i++) {
         const sprite = effect.smoke[i], drift = effect.smokeDrift[i];
         sprite.position.addScaledVector(drift, deltaSeconds);
@@ -1542,12 +2099,15 @@ export class GameRenderer {
         if (t > 1.25) chunk.scale.setScalar(Math.max(0.001, 1 - (t - 1.25) / 0.35));
         if (t > 1.6) chunk.visible = false;
       }
+      const ringT = Math.min(t / 0.5, 1);
+      effect.ring.scale.setScalar(r * (0.5 + ringT * 1.5));
+      effect.ringMaterial.opacity = 0.55 * (1 - ringT) ** 1.6;
       const glowT = Math.min(t / 0.45, 1);
       effect.glowMaterial.opacity = 0.16 * (1 - glowT) ** 1.5;
       effect.glow.scale.setScalar(r * (2.1 + glowT * 0.5));
       // The scorch mark holds for a few seconds, then fades back into the sand.
       const scorchFade = t < 3.2 ? 1 : Math.max(0, 1 - (t - 3.2) / (EXPLOSION_LIFETIME - 3.2));
-      effect.scorchMaterial.opacity = 0.82 * scorchFade;
+      effect.scorchMaterial.opacity = 0.62 * scorchFade;
       if (t >= EXPLOSION_LIFETIME) {
         effect.active = false;
         effect.group.visible = false;
@@ -1679,6 +2239,19 @@ export class GameRenderer {
           const pickup = entry as RenderPickup;
           object.name = '__render_weapon_pickup';
           model.position.y = pickup.flat ? 0.02 : 0.16;
+          if (pickup.beacon) {
+            const material = new THREE.MeshBasicMaterial({
+              color: pickup.beacon === 'armed' ? 0xff3d2e : 0xffb020,
+              transparent: true, opacity: 0.85, depthWrite: false,
+            });
+            disableOutline(material);
+            const beacon = new THREE.Mesh(this.explosiveRingGeometry, material);
+            beacon.rotation.x = -Math.PI / 2;
+            beacon.position.y = 0.03;
+            beacon.renderOrder = 6;
+            object.userData.beacon = beacon;
+            object.add(beacon);
+          }
           if (pickup.marker !== false) {
             const marker = new THREE.Mesh(this.pickupGeometry, this.pickupMaterial);
             marker.rotation.x = -Math.PI / 2;
@@ -1749,6 +2322,11 @@ export class GameRenderer {
       if (!seen.has(id)) {
         this.groups[category].remove(object);
         objects.delete(id);
+        if (category === 'pickups') {
+          const beacon = object.userData.beacon as THREE.Mesh | undefined;
+          const material = beacon?.material;
+          if (material instanceof THREE.Material) material.dispose();
+        }
         if (category === 'players' || category === 'zombies') {
           this.controllers[category].get(id)?.reset();
           this.controllers[category].delete(id);
@@ -1797,30 +2375,57 @@ export class GameRenderer {
     this.boundaryGroup.add(new THREE.LineLoop(geometry, this.boundaryMaterial));
   }
 
-  private syncBullets(entries: readonly RenderBullet[]): void {
+  private syncBullets(entries: readonly RenderBullet[], deltaSeconds: number): void {
     const seen = new Set<string | number>();
     for (const entry of entries) {
       seen.add(entry.id);
+      const weapon = entry.weapon ?? 'pistol';
       let visual = this.bulletVisuals.get(entry.id);
       if (!visual) {
+        const style = this.bulletStyle(weapon);
         const group = new THREE.Group();
-        const core = new THREE.Mesh(this.bulletCoreGeometry, this.bulletCoreMaterial);
-        const trail = new THREE.Mesh(this.bulletTrailGeometry, this.bulletTrailMaterial);
+        const core = new THREE.Mesh(this.bulletCoreGeometry, style.core);
+        const trail = new THREE.Mesh(this.bulletTrailGeometry, style.trail);
         core.renderOrder = 6;
         trail.renderOrder = 5;
         group.add(trail, core);
+        let glow: THREE.Sprite | undefined;
+        if (style.glow) {
+          glow = new THREE.Sprite(style.glow);
+          glow.scale.setScalar(weapon === 'rocket_launcher' ? 0.5 : 0.34);
+          glow.renderOrder = 7;
+          group.add(glow);
+        }
         this.bulletGroup.add(group);
-        visual = { group, core, trail };
+        visual = { group, core, trail, glow, weapon, trailTimer: 0 };
         this.bulletVisuals.set(entry.id, visual);
       }
       visual.group.position.set(entry.x, 0.55, entry.z);
-      const weaponScale = entry.weapon === 'rocket_launcher' ? 2.2 : entry.weapon === 'grenade' ? 1.5 : 1;
+      const weaponScale = weapon === 'rocket_launcher' ? 2.2 : weapon === 'grenade' ? 1.5 : weapon === 'uzi' ? 0.85 : 1;
       visual.group.scale.setScalar(weaponScale);
       const vx = entry.vx ?? 1, vz = entry.vz ?? 0;
       const length = Math.hypot(vx, vz) || 1;
       this.bulletDirection.set(vx / length, 0, vz / length);
       visual.trail.quaternion.setFromUnitVectors(this.bulletUp, this.bulletDirection);
       visual.trail.position.copy(this.bulletDirection).multiplyScalar(-0.21);
+      if (deltaSeconds > 0 && (weapon === 'rocket_launcher' || weapon === 'grenade')) {
+        visual.trailTimer -= deltaSeconds;
+        if (visual.trailTimer <= 0) {
+          this.spawnTrailPuff(entry.x, entry.z, weapon === 'rocket_launcher' ? 0x9c9184 : 0x8f9a7a);
+          visual.trailTimer = weapon === 'rocket_launcher' ? 0.03 : 0.11;
+        }
+      }
+      if (visual.glow) {
+        if (weapon === 'grenade') {
+          // Blink faster as the fuse burns down so the throw reads as dangerous.
+          const urgency = 1 - Math.min(Math.max((entry.fuse ?? 0.65) / 0.65, 0), 1);
+          const blink = 0.5 + 0.5 * Math.sin(this.effectClock * (18 + urgency * 28));
+          visual.glow.scale.setScalar(0.34 + blink * 0.2);
+          visual.glow.material.opacity = 0.35 + blink * 0.55;
+        } else {
+          visual.glow.scale.setScalar(0.46 + Math.random() * 0.14);
+        }
+      }
     }
     for (const [id, visual] of this.bulletVisuals) {
       if (seen.has(id)) continue;
@@ -1878,6 +2483,12 @@ export class GameRenderer {
     if (!only || only === 'zombies') this.attacks.clear();
     for (const category of Object.keys(this.objects) as Category[]) {
       if (only && only !== category) continue;
+      if (category === 'pickups') {
+        for (const object of this.objects[category].values()) {
+          const material = (object.userData.beacon as THREE.Mesh | undefined)?.material;
+          if (material instanceof THREE.Material) material.dispose();
+        }
+      }
       this.groups[category].clear();
       this.objects[category].clear();
     }

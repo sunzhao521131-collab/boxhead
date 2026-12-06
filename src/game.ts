@@ -79,6 +79,7 @@ export interface WeaponSpawn { weapon: WeaponId; position: Vec2 }
 export type GameEvent =
   | { type: 'shot'; playerId: number; from: Vec2; to: Vec2; direction: Vec2; weapon: WeaponId }
   | { type: 'rail'; playerId: number; from: Vec2; to: Vec2; direction: Vec2 }
+  | { type: 'impact'; position: Vec2; weapon: WeaponId }
   | { type: 'weapon'; playerId: number; weapon: WeaponKind }
   | { type: 'place'; playerId: number; weapon: WeaponId; position: Vec2 }
   | { type: 'enemyHit'; playerId: number; enemyId: number; position: Vec2; amount: number }
@@ -417,6 +418,7 @@ export class Game {
       if (this.opaque(bx, by)) {
         s.bullets.splice(i, 1);
         if (bullet.blastRadius) this.explodeAt(owner, bullet.position, bullet.blastRadius, bullet.damage);
+        else this.events.push({ type: 'impact', position: copy(bullet.position), weapon: bullet.weapon });
         continue;
       }
       const target = s.enemies.find(e => dist(e.position, bullet.position) <= ENEMY_RADIUS + BULLET_RADIUS);

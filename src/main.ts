@@ -12,6 +12,7 @@ if (!app) throw new Error('Missing #app element');
 app.innerHTML = `
   <main class="game-shell">
     <div class="game-stage">
+      <div class="screen-flash" id="screen-flash" aria-hidden="true"></div>
       <div class="hud" hidden>
         <div class="damage-vignette" id="damage-vignette" aria-hidden="true"></div>
         <div class="hud-score" id="score"></div>
@@ -42,6 +43,13 @@ const pickupLabels = app.querySelector<HTMLElement>('#pickup-labels')!;
 const weaponBar = app.querySelector<HTMLElement>('#weapon-bar')!;
 const popups = app.querySelector<HTMLElement>('#score-popups')!;
 const damageVignette = app.querySelector<HTMLElement>('#damage-vignette')!;
+const screenFlash = app.querySelector<HTMLElement>('#screen-flash')!;
+function flashScreen(kind: 'explosion' | 'rail'): void {
+  screenFlash.className = `screen-flash screen-flash--${kind}`;
+  // Restart the CSS animation even when blasts chain back to back.
+  void screenFlash.offsetWidth;
+  screenFlash.classList.add('is-active');
+}
 const renderer = new GameRenderer(stage, { background: 0xd8c6a6, boundary: false });
 const feedback = createCombatFeedback(renderer.scene);
 const input = new InputManager();
@@ -346,6 +354,7 @@ function renderGame(state: GameState, delta: number): void {
     bullets: state.bullets.map(bullet => ({
       id: bullet.id, x: bullet.position.x - 0.5, z: bullet.position.y - 0.5,
       vx: bullet.velocity.x, vz: bullet.velocity.y,
+      weapon: bullet.weapon, fuse: bullet.fuse,
     })),
     patches: [{ id: 'arena-patches', x: LEVELS[activeLevel].patches.x, z: LEVELS[activeLevel].patches.z }],
     pickups: [
@@ -356,6 +365,7 @@ function renderGame(state: GameState, delta: number): void {
       ...state.explosives.map(explosive => ({
         id: `explosive-${explosive.id}`, x: explosive.position.x - 0.5, z: explosive.position.y - 0.5,
         model: explosive.kind, marker: false, flat: true,
+        beacon: explosive.armTime > 0 ? 'arming' as const : 'armed' as const,
       })),
     ],
     medkits: state.medkits.map(medkit => ({ id: `medkit-${medkit.position.x}-${medkit.position.y}`, x: medkit.position.x - 0.5, z: medkit.position.y - 0.5 })),
@@ -424,16 +434,21 @@ function frame(time: number): void {
       for (const event of game.drainEvents()) {
         if (event.type === 'shot') {
           shots.push(event.playerId);
-          renderer.showMuzzleFlash(event.playerId, event.from, event.direction);
+          renderer.showMuzzleFlash(event.playerId, event.from, event.direction, event.weapon);
           feedback.playShot();
         }
         if (event.type === 'rail') {
-          renderer.showShotTrail(
+          renderer.showRailBeam(
             { x: event.from.x - 0.5, z: event.from.y - 0.5 },
             { x: event.to.x - 0.5, z: event.to.y - 0.5 },
           );
+          flashScreen('rail');
+        }
+        if (event.type === 'impact') {
+          renderer.showImpact({ x: event.position.x - 0.5, z: event.position.y - 0.5 }, 'wall');
         }
         if (event.type === 'enemyHit') {
+          renderer.showImpact({ x: event.position.x - 0.5, z: event.position.y - 0.5 }, 'enemy');
           feedback.triggerHit(new THREE.Vector3(event.position.x - 0.5, 0.35, event.position.y - 0.5), { silent: true });
         }
         if (event.type === 'hit' || event.type === 'blast') {
@@ -443,6 +458,7 @@ function frame(time: number): void {
         }
         if (event.type === 'explosion') {
           renderer.showExplosion({ x: event.position.x - 0.5, z: event.position.y - 0.5 }, event.radius);
+          flashScreen('explosion');
           feedback.playExplosion();
         }
         if (event.type === 'damage') {
@@ -462,10 +478,12 @@ function frame(time: number): void {
         }
         if (event.type === 'punchSwing') {
           punches.push(event.playerId);
+          renderer.showMeleeArc({ x: event.position.x - 0.5, z: event.position.y - 0.5 }, event.facing);
           feedback.playSwing();
         }
         if (event.type === 'punch') {
           showScorePopup(event.to, event.score);
+          renderer.showImpact({ x: event.to.x - 0.5, z: event.to.y - 0.5 }, 'enemy');
           feedback.triggerHit(new THREE.Vector3(event.to.x - 0.5, 0.35, event.to.y - 0.5), { silent: true });
           renderer.triggerZombieDeath(event.enemyId);
         }

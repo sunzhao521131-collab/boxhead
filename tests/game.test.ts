@@ -240,6 +240,21 @@ describe('倍率与计分', () => {
     expect(game.drainEvents().map(e => e.type)).toEqual(['shot', 'hit', 'blood']);
   });
 
+  it('子弹撞墙时发出弹着点事件', () => {
+    const game = new Game({ map: ['W....', '.....'] });
+    const p = game.state.players[0];
+    p.weapon = 'pistol';
+    p.position = { x: 1.5, y: 0.5 };
+    p.facing = { x: -1, y: 0 };
+    p.fireCooldown = 0;
+    const events: { type: string }[] = [];
+    for (let i = 0; i < 6 && !events.some(event => event.type === 'impact'); i++) {
+      game.update(FIXED_STEP, [{ fire: i === 0 }]);
+      events.push(...game.drainEvents());
+    }
+    expect(events).toContainEqual(expect.objectContaining({ type: 'impact', weapon: 'pistol' }));
+  });
+
   it('清波期间逐级衰减，暂停冻结计时，倍率不会低于一', () => {
     const game = new Game({ map: openMap });
     const s = game.state;
