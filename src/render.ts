@@ -205,8 +205,11 @@ interface BulletVisual {
   core: THREE.Mesh;
   trail: THREE.Mesh;
   glow?: THREE.Sprite;
+  /** Model used instead of the glowing sphere for thrown grenades and rockets. */
+  model?: THREE.Object3D;
   weapon?: RenderWeaponId;
   trailTimer: number;
+  spin: number;
 }
 
 const TRACER_LIFETIME = 0.12;
@@ -2399,24 +2402,46 @@ export class GameRenderer {
           glow.renderOrder = 7;
           group.add(glow);
         }
+        // Thrown grenades and rockets fly as their actual models, not as glowing orbs.
+        let model: THREE.Object3D | undefined;
+        if (weapon === 'grenade' || weapon === 'rocket_launcher') {
+          const template = this.templates.get(weapon);
+          if (template) {
+            model = cloneSkeleton(template);
+            model.rotation.order = 'YXZ';
+            model.rotation.set(0, 0, 0);
+            core.visible = false;
+            group.add(model);
+          }
+        }
         this.bulletGroup.add(group);
-        visual = { group, core, trail, glow, weapon, trailTimer: 0 };
+        visual = { group, core, trail, glow, model, weapon, trailTimer: 0, spin: 0 };
         this.bulletVisuals.set(entry.id, visual);
       }
       visual.group.position.set(entry.x, MUZZLE_HEIGHT, entry.z);
-      const weaponScale = weapon === 'rocket_launcher' ? 1.8 : weapon === 'grenade' ? 1.4 : weapon === 'uzi' ? 0.85 : 1;
+      const weaponScale = weapon === 'rocket_launcher' ? 1 : weapon === 'grenade' ? 1.5 : weapon === 'uzi' ? 0.85 : 1;
       visual.group.scale.setScalar(weaponScale);
       const vx = entry.vx ?? 1, vz = entry.vz ?? 0;
       const length = Math.hypot(vx, vz) || 1;
       this.bulletDirection.set(vx / length, 0, vz / length);
       visual.trail.quaternion.setFromUnitVectors(this.bulletUp, this.bulletDirection);
       visual.trail.position.copy(this.bulletDirection).multiplyScalar(-0.21);
+      if (visual.model) {
+        // Point the model's +X muzzle along the flight path; grenades tumble.
+        visual.spin += deltaSeconds * (weapon === 'grenade' ? 9 : 1.2);
+        visual.model.rotation.y = Math.atan2(-vz, vx);
+        if (weapon === 'grenade') {
+          visual.model.rotation.x = visual.spin;
+          visual.model.rotation.z = visual.spin * 0.6;
+        }
+      }
       // A thrown grenade is a silent lump; only rockets leave an exhaust trail.
       visual.trail.visible = weapon !== 'grenade';
       if (deltaSeconds > 0 && weapon === 'rocket_launcher') {
         visual.trailTimer -= deltaSeconds;
         if (visual.trailTimer <= 0) {
-          this.spawnTrailPuff(entry.x, entry.z, 0x9c9184);
+          // Puff from the tail of the rocket rather than its grip origin.
+          this.spawnTrailPuff(entry.x - (vx / length) * 0.3, entry.z - (vz / length) * 0.3, 0x9c9184);
           visual.trailTimer = 0.03;
         }
       }
